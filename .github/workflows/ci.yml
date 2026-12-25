@@ -130,7 +130,7 @@ jobs:
         run: |
           $tempManifest = Join-Path $env:RUNNER_TEMP "winget-validate"
           Copy-Item -Path "packaging\winget" -Destination $tempManifest -Recurse -Force
-          $installerFile = Join-Path $tempManifest "Cael.CaelDir.installer.yaml"
+          $installerFile = Join-Path $tempManifest "Cael.CaelDIR.installer.yaml"
           $updated = (Get-Content -Raw $installerFile) `
             -replace "REPLACE_WITH_X64_RELEASE_SHA256", ("0" * 64) `
             -replace "REPLACE_WITH_ARM64_RELEASE_SHA256", ("1" * 64)

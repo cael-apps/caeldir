@@ -114,35 +114,6 @@ try {
     $folderBrush.Dispose()
     $folderPath.Dispose()
 
-    # Cutout treemap interior cavity so folder frame stays bold at 16x16
-    $cavityColor = [System.Drawing.Color]::FromArgb(255, 0x16, 0x1A, 0x20)
-    $cavityBrush = New-Object System.Drawing.SolidBrush($cavityColor)
-    $cavityPath = New-RoundedRectPath -X 260.0 -Y 380.0 -Width 504.0 -Height 324.0 -Radius 18.0
-    $g.FillPath($cavityBrush, $cavityPath)
-    $cavityPath.Dispose()
-    $cavityBrush.Dispose()
-
-    # Horizontal treemap split bars inside cavity (sized >= 54px for 16x16 legibility)
-    $lightEmerald = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 0x34, 0xD3, 0x99))
-    $baseEmerald = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 0x10, 0xB9, 0x81))
-
-    # Top horizontal treemap bar
-    $topBar = New-RoundedRectPath -X 260.0 -Y 380.0 -Width 504.0 -Height 118.0 -Radius 16.0
-    $g.FillPath($lightEmerald, $topBar)
-    $topBar.Dispose()
-
-    # Bottom treemap row (56px horizontal gap at y=498..554, 54px vertical gap at x=540..594)
-    $botLeft = New-RoundedRectPath -X 260.0 -Y 554.0 -Width 280.0 -Height 150.0 -Radius 16.0
-    $g.FillPath($baseEmerald, $botLeft)
-    $botLeft.Dispose()
-
-    $botRight = New-RoundedRectPath -X 594.0 -Y 554.0 -Width 170.0 -Height 150.0 -Radius 16.0
-    $g.FillPath($lightEmerald, $botRight)
-    $botRight.Dispose()
-
-    $lightEmerald.Dispose()
-    $baseEmerald.Dispose()
-
     $resolvedOut = [System.IO.Path]::GetFullPath($OutPng)
     $bmp.Save($resolvedOut, [System.Drawing.Imaging.ImageFormat]::Png)
     Write-Output "Generated $resolvedOut (${size}x${size})"

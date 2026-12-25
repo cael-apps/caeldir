@@ -4,7 +4,7 @@ use cael_core::util::{
     is_unc_or_device_path_str, strip_bidi_controls, strip_verbatim, symlink_targets_unc,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -14,6 +14,7 @@ pub const MAX_SCAN_DEPTH: usize = 256;
 pub const MAX_SCAN_NODES: usize = 2_000_000;
 pub const DEFAULT_LISTING_LIMIT: usize = 1000;
 pub const MAX_LISTING_LIMIT: usize = 5000;
+pub const MAX_EXPANDED_IDS: usize = 10_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -122,23 +123,35 @@ pub enum SortDirection {
     Desc,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct DirQuery {
     pub dir_id: u32,
+    #[serde(default)]
     pub sort_col: SortColumn,
+    #[serde(default)]
     pub sort_dir: SortDirection,
+    #[serde(default)]
     pub filter_text: String,
+    #[serde(default)]
     pub filter_ext: Option<String>,
+    #[serde(default)]
     pub min_size: Option<u64>,
+    #[serde(default)]
     pub show_hidden: bool,
+    #[serde(default)]
     pub treemap_max_tiles: usize,
+    #[serde(default)]
+    pub expanded_ids: Vec<u32>,
+    #[serde(default)]
     pub offset: usize,
+    #[serde(default)]
     pub limit: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DirRow {
     pub id: u32,
+    pub parent_id: Option<u32>,
     pub name: String,
     pub has_bidi: bool,
     pub kind: EntryKind,
@@ -148,6 +161,9 @@ pub struct DirRow {
     pub dir_count: u64,
     pub ext: String,
     pub type_label: String,
+    pub depth: u16,
+    pub is_expanded: bool,
+    pub has_children: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -871,28 +887,40 @@ impl DirTree {
             .filter(|s| !s.is_empty())
             .map(|s| s.to_ascii_lowercase());
         let min_size = req.min_size.unwrap_or(0);
+        let filter_active = !filter_lower.is_empty() || filter_ext.is_some() || min_size > 0;
 
-        let mut matching: Vec<&DirNode> = Vec::with_capacity(dir.children.len());
-        for &cid in &dir.children {
-            let Some(child) = self.nodes.get(cid as usize) else {
-                continue;
-            };
-            if !req.show_hidden && child.name_raw.starts_with('.') {
-                continue;
+        let mut expanded_set = HashSet::with_capacity(req.expanded_ids.len().min(MAX_EXPANDED_IDS));
+        for &id in &req.expanded_ids {
+            if expanded_set.len() >= MAX_EXPANDED_IDS {
+                break;
+            }
+            if self
+                .nodes
+                .get(id as usize)
+                .is_some_and(|n| n.kind == EntryKind::Dir)
+            {
+                expanded_set.insert(id);
+            }
+        }
+
+        let is_visible_basic = |node: &DirNode| req.show_hidden || !node.name_raw.starts_with('.');
+        let matches_filter = |child: &DirNode| -> bool {
+            if !is_visible_basic(child) {
+                return false;
             }
             if min_size > 0 && child.total_size < min_size {
-                continue;
+                return false;
             }
             if let Some(ref wanted_ext) = filter_ext {
                 if child.kind != EntryKind::File {
-                    continue;
+                    return false;
                 }
                 if wanted_ext == "__none__" {
                     if !child.ext.is_empty() {
-                        continue;
+                        return false;
                     }
                 } else if child.ext != *wanted_ext {
-                    continue;
+                    return false;
                 }
             }
             if !filter_lower.is_empty() {
@@ -901,14 +929,47 @@ impl DirTree {
                 let ext_match = !child.ext.is_empty() && child.ext.contains(&filter_lower);
                 if !name_d.contains(&filter_lower) && !name_r.contains(&filter_lower) && !ext_match
                 {
-                    continue;
+                    return false;
                 }
             }
-            matching.push(child);
-        }
+            true
+        };
 
-        // Build treemap inputs from all matching non-link entries before paginating.
-        let treemap_inputs: Vec<TreemapInput> = matching
+        let sort_siblings = |items: &mut Vec<&DirNode>| {
+            items.sort_by(|a, b| {
+                let ord = match req.sort_col {
+                    SortColumn::Name => a
+                        .name_display
+                        .to_lowercase()
+                        .cmp(&b.name_display.to_lowercase()),
+                    SortColumn::Size | SortColumn::Percent => a.total_size.cmp(&b.total_size),
+                    SortColumn::Files => a.file_count.cmp(&b.file_count),
+                    SortColumn::Type => type_sort_key(a).cmp(type_sort_key(b)),
+                };
+                let directed = match req.sort_dir {
+                    SortDirection::Asc => ord,
+                    SortDirection::Desc => ord.reverse(),
+                };
+                directed
+                    .then_with(|| kind_rank(a.kind).cmp(&kind_rank(b.kind)))
+                    .then_with(|| {
+                        a.name_display
+                            .to_lowercase()
+                            .cmp(&b.name_display.to_lowercase())
+                    })
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+        };
+
+        // Direct matching children drive the treemap so expanding rows never double-counts bytes.
+        let direct_matching: Vec<&DirNode> = dir
+            .children
+            .iter()
+            .filter_map(|&cid| self.nodes.get(cid as usize))
+            .filter(|c| matches_filter(c))
+            .collect();
+
+        let treemap_inputs: Vec<TreemapInput> = direct_matching
             .iter()
             .filter(|c| c.kind != EntryKind::SkippedLink && c.total_size > 0)
             .map(|c| TreemapInput {
@@ -927,31 +988,86 @@ impl DirTree {
         };
         let treemap = compute_squarified_treemap(&treemap_inputs, treemap_cap);
 
-        matching.sort_by(|a, b| {
-            let ord = match req.sort_col {
-                SortColumn::Name => a
-                    .name_display
-                    .to_lowercase()
-                    .cmp(&b.name_display.to_lowercase()),
-                SortColumn::Size | SortColumn::Percent => a.total_size.cmp(&b.total_size),
-                SortColumn::Files => a.file_count.cmp(&b.file_count),
-                SortColumn::Type => type_sort_key(a).cmp(type_sort_key(b)),
-            };
-            let directed = match req.sort_dir {
-                SortDirection::Asc => ord,
-                SortDirection::Desc => ord.reverse(),
-            };
-            directed
-                .then_with(|| kind_rank(a.kind).cmp(&kind_rank(b.kind)))
-                .then_with(|| {
-                    a.name_display
-                        .to_lowercase()
-                        .cmp(&b.name_display.to_lowercase())
-                })
-                .then_with(|| a.id.cmp(&b.id))
-        });
+        // Iterative DFS visible-tree projection (zero recursion) with defensive visited set.
+        let mut projected: Vec<(&DirNode, u16, bool, bool)> = Vec::new();
+        let mut visited: HashSet<u32> = HashSet::new();
+        visited.insert(safe_dir_id);
 
-        let filtered_children = matching.len();
+        let collect_sorted_children = |parent: &DirNode| -> Vec<&DirNode> {
+            let mut kids: Vec<&DirNode> = parent
+                .children
+                .iter()
+                .filter_map(|&cid| self.nodes.get(cid as usize))
+                .filter(|c| {
+                    if filter_active {
+                        matches_filter(c)
+                            || (c.kind == EntryKind::Dir
+                                && is_visible_basic(c)
+                                && expanded_set.contains(&c.id))
+                    } else {
+                        is_visible_basic(c)
+                    }
+                })
+                .collect();
+            sort_siblings(&mut kids);
+            kids
+        };
+
+        let mut stack: Vec<(&DirNode, u16)> = Vec::new();
+        let initial_kids = collect_sorted_children(dir);
+        for child in initial_kids.into_iter().rev() {
+            stack.push((child, 0));
+        }
+
+        while let Some((node, depth)) = stack.pop() {
+            if !visited.insert(node.id) {
+                continue;
+            }
+            let has_children = node.kind == EntryKind::Dir
+                && node
+                    .children
+                    .iter()
+                    .filter_map(|&gc| self.nodes.get(gc as usize))
+                    .any(is_visible_basic);
+            let is_expanded =
+                node.kind == EntryKind::Dir && has_children && expanded_set.contains(&node.id);
+
+            let mut expanded_kids = if is_expanded {
+                collect_sorted_children(node)
+            } else {
+                Vec::new()
+            };
+
+            if filter_active && !matches_filter(node) && expanded_kids.is_empty() {
+                continue;
+            }
+
+            projected.push((node, depth, is_expanded, has_children));
+
+            if is_expanded {
+                let next_depth = depth.saturating_add(1);
+                for child in expanded_kids.drain(..).rev() {
+                    if !visited.contains(&child.id) {
+                        stack.push((child, next_depth));
+                    }
+                }
+            }
+        }
+
+        if filter_active && !projected.is_empty() {
+            let mut kept_rev: Vec<(&DirNode, u16, bool, bool)> =
+                Vec::with_capacity(projected.len());
+            for &(node, depth, is_expanded, has_children) in projected.iter().rev() {
+                let has_kept_child = kept_rev.last().is_some_and(|&(_, d, _, _)| d > depth);
+                if matches_filter(node) || has_kept_child {
+                    kept_rev.push((node, depth, is_expanded, has_children));
+                }
+            }
+            kept_rev.reverse();
+            projected = kept_rev;
+        }
+
+        let filtered_children = projected.len();
         let limit = if req.limit == 0 {
             DEFAULT_LISTING_LIMIT
         } else {
@@ -961,9 +1077,9 @@ impl DirTree {
         let end = offset.saturating_add(limit).min(filtered_children);
         let truncated = end < filtered_children;
 
-        let rows = matching[offset..end]
+        let rows = projected[offset..end]
             .iter()
-            .map(|c| {
+            .map(|&(c, depth, is_expanded, has_children)| {
                 let percent = if dir_size > 0 && c.kind != EntryKind::SkippedLink {
                     ((c.total_size as f64 / dir_size as f64) * 100.0).clamp(0.0, 100.0)
                 } else {
@@ -971,6 +1087,7 @@ impl DirTree {
                 };
                 DirRow {
                     id: c.id,
+                    parent_id: c.parent,
                     name: c.name_display.clone(),
                     has_bidi: c.has_bidi,
                     kind: c.kind,
@@ -980,6 +1097,9 @@ impl DirTree {
                     dir_count: c.dir_count,
                     ext: c.ext.clone(),
                     type_label: format_type_label(c),
+                    depth,
+                    is_expanded,
+                    has_children,
                 }
             })
             .collect();

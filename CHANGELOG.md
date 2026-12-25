@@ -1,11 +1,20 @@
 # Changelog
 
-All notable changes to CaelDir will be documented in this file.
+All notable changes to CaelDIR will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Changed
+- Upgraded `cael-kit` dependency pin to `v0.2.0` and standardized display name to **CaelDIR** (`Cael.CaelDIR`, window title `CaelDIR - <foldername>`).
+- Standardized toolbar, menus (`File`, `Edit`, `View`, `Commands`, `About`), zoom controls (`50%`–`250%`), theme mode toggle, always-on-top pin button, and status bar using shared `cael-ui` chrome helpers.
+- Simplified application icon to a bold folder-only Emerald Teal silhouette.
+- Cleared previous scan results, treemap, breadcrumbs, extensions, and expanded tree state immediately upon starting a new scan.
+
+### Added
+- Expandable hierarchical tree view in the directory results table backed by iterative DFS projection (`DirQuery.expanded_ids`, capped at 10,000, never expanding `SkippedLink` entries) with keyboard navigation (`ArrowRight`, `ArrowLeft`, `Enter`, `Space`) and **Collapse All Folders**.
 
 ## [0.1.0] - 2026-12-25
 

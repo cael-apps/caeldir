@@ -19,7 +19,9 @@ use cael_shell::window::{
     build_zero_flash_window, toggle_always_on_top, window_hwnd, ZeroFlashWindowOptions,
 };
 use cael_ui::get_asset;
-use caeldir::config::{AppConfig, MAX_TREEMAP_TILES, MIN_TREEMAP_TILES};
+use caeldir::config::{
+    AppConfig, MAX_TREEMAP_TILES, MAX_ZOOM_PERCENT, MIN_TREEMAP_TILES, MIN_ZOOM_PERCENT,
+};
 use caeldir::html::{build_index_html, render_theme_style_payload};
 use caeldir::ipc::{
     build_push_script, parse_ipc_request, AppEvent, IpcRequest, RecentItemMsg, ServerMessage,
@@ -167,26 +169,83 @@ fn build_http_response(
         })
 }
 
+fn sanitize_title_fragment(raw: &str) -> String {
+    strip_bidi_controls(raw)
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(*c, '\u{2028}' | '\u{2029}'))
+        .collect()
+}
+
+fn format_window_title(folder_name: Option<&str>) -> String {
+    match folder_name
+        .map(sanitize_title_fragment)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    {
+        Some(name) => format!("{} - {name}", META.display_name),
+        None => META.display_name.to_string(),
+    }
+}
+
+fn folder_basename_display(path: &Path) -> String {
+    path.file_name()
+        .map(|n| sanitize_title_fragment(&n.to_string_lossy()))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| sanitize_title_fragment(&path.to_string_lossy()))
+}
+
+fn save_window_geometry(
+    window: &tao::window::Window,
+    base: &cael_shell::window::WindowGeometry,
+    cfg_writer: &DebouncedConfigWriter<AppConfig>,
+) {
+    let is_max = window.is_maximized();
+    let inner = window.inner_size().to_logical::<u32>(window.scale_factor());
+    let pos = window.outer_position().ok();
+    let mut geom = base.clone();
+    geom.maximized = is_max;
+    if !is_max {
+        geom.width = Some(inner.width);
+        geom.height = Some(inner.height);
+        if let Some(p) = pos {
+            geom.x = Some(p.x);
+            geom.y = Some(p.y);
+        }
+    }
+    geom.clamp();
+    cfg_writer.schedule(move |c| {
+        c.window = geom;
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
 fn start_scan(
     path: PathBuf,
     scan_gen_counter: &Arc<AtomicU64>,
     proxy: &EventLoopProxy<AppEvent>,
     webview: &wry::WebView,
+    window: &tao::window::Window,
     cfg: &mut AppConfig,
     cfg_writer: &DebouncedConfigWriter<AppConfig>,
     last_requested_root: &mut Option<PathBuf>,
+    active_tree: &mut Option<Arc<DirTree>>,
+    active_tree_gen: &mut u64,
 ) {
     let my_gen = scan_gen_counter.fetch_add(1, Ordering::AcqRel) + 1;
+    *active_tree = None;
+    *active_tree_gen = 0;
     match validate_scan_root(&path) {
         Ok(canon) => {
             let root_str = canon.to_string_lossy().into_owned();
             let root_display = strip_bidi_controls(&root_str);
+            let folder_name = folder_basename_display(&canon);
             *last_requested_root = Some(canon.clone());
             cfg.record_recent_dir(&root_str);
             let recents_copy = cfg.recent_dirs.clone();
             cfg_writer.schedule(move |c| {
                 c.recent_dirs = recents_copy;
             });
+            window.set_title(&format_window_title(Some(&folder_name)));
             push_msg(
                 webview,
                 &ServerMessage::RecentUpdated {
@@ -414,23 +473,7 @@ fn main() {
             }
             Event::WindowEvent { event, .. } => match event {
                 WindowEvent::CloseRequested => {
-                    let is_max = window.is_maximized();
-                    let inner = window.inner_size().to_logical::<u32>(window.scale_factor());
-                    let pos = window.outer_position().ok();
-                    let mut geom = cfg.window.clone();
-                    geom.maximized = is_max;
-                    if !is_max {
-                        geom.width = Some(inner.width);
-                        geom.height = Some(inner.height);
-                        if let Some(p) = pos {
-                            geom.x = Some(p.x);
-                            geom.y = Some(p.y);
-                        }
-                    }
-                    geom.clamp();
-                    cfg_writer.schedule(move |c| {
-                        c.window = geom;
-                    });
+                    save_window_geometry(&window, &cfg.window, &cfg_writer);
                     *control_flow = ControlFlow::Exit;
                 }
                 WindowEvent::ThemeChanged(_) => {
@@ -480,9 +523,12 @@ fn main() {
                                 &scan_gen_counter,
                                 &proxy,
                                 wv,
+                                &window,
                                 &mut cfg,
                                 &cfg_writer,
                                 &mut last_requested_root,
+                                &mut active_tree,
+                                &mut active_tree_gen,
                             );
                         }
                     }
@@ -508,12 +554,14 @@ fn main() {
                                 });
                                 let root_path = tree.root_path.to_string_lossy().into_owned();
                                 let root_display = tree.root_display.clone();
+                                let folder_name = tree
+                                    .nodes
+                                    .first()
+                                    .map(|n| n.name_display.as_str())
+                                    .filter(|s| !s.is_empty());
                                 let stats = tree.stats;
                                 active_tree_gen = scan_gen;
-                                window.set_title(&format!(
-                                    "{} — {}",
-                                    META.display_name, root_display
-                                ));
+                                window.set_title(&format_window_title(folder_name));
                                 push_msg(
                                     wv,
                                     &ServerMessage::ScanComplete {
@@ -528,9 +576,11 @@ fn main() {
                                 active_tree = Some(tree);
                             }
                             Err(caeldir::scanner::ScanError::Cancelled) => {
+                                window.set_title(&format_window_title(None));
                                 push_msg(wv, &ServerMessage::ScanCancelled { scan_gen });
                             }
                             Err(err) => {
+                                window.set_title(&format_window_title(None));
                                 push_msg(
                                     wv,
                                     &ServerMessage::ScanError {
@@ -554,9 +604,12 @@ fn main() {
                                         &scan_gen_counter,
                                         &proxy,
                                         wv,
+                                        &window,
                                         &mut cfg,
                                         &cfg_writer,
                                         &mut last_requested_root,
+                                        &mut active_tree,
+                                        &mut active_tree_gen,
                                     );
                                 }
                             }
@@ -573,9 +626,12 @@ fn main() {
                                     &scan_gen_counter,
                                     &proxy,
                                     wv,
+                                    &window,
                                     &mut cfg,
                                     &cfg_writer,
                                     &mut last_requested_root,
+                                    &mut active_tree,
+                                    &mut active_tree_gen,
                                 );
                             }
                         }
@@ -587,9 +643,12 @@ fn main() {
                                 &scan_gen_counter,
                                 &proxy,
                                 wv,
+                                &window,
                                 &mut cfg,
                                 &cfg_writer,
                                 &mut last_requested_root,
+                                &mut active_tree,
+                                &mut active_tree_gen,
                             );
                         }
                         IpcRequest::Rescan => {
@@ -599,14 +658,20 @@ fn main() {
                                     &scan_gen_counter,
                                     &proxy,
                                     wv,
+                                    &window,
                                     &mut cfg,
                                     &cfg_writer,
                                     &mut last_requested_root,
+                                    &mut active_tree,
+                                    &mut active_tree_gen,
                                 );
                             }
                         }
                         IpcRequest::CancelScan => {
                             let cancelled_gen = scan_gen_counter.fetch_add(1, Ordering::AcqRel);
+                            active_tree = None;
+                            active_tree_gen = 0;
+                            window.set_title(&format_window_title(None));
                             push_msg(
                                 wv,
                                 &ServerMessage::ScanCancelled {
@@ -623,6 +688,7 @@ fn main() {
                             filter_text,
                             filter_ext,
                             min_size,
+                            expanded_ids,
                             offset,
                             limit,
                         } => {
@@ -639,6 +705,7 @@ fn main() {
                                     min_size,
                                     show_hidden: cfg.show_hidden,
                                     treemap_max_tiles: cfg.treemap_max_tiles,
+                                    expanded_ids,
                                     offset,
                                     limit,
                                 });
@@ -774,6 +841,12 @@ fn main() {
                                             .clamp(MIN_TREEMAP_TILES, MAX_TREEMAP_TILES);
                                     }
                                 }
+                                "zoom_percent" => {
+                                    if let Some(n) = value.as_u64() {
+                                        cfg.zoom_percent =
+                                            (n as u32).clamp(MIN_ZOOM_PERCENT, MAX_ZOOM_PERCENT);
+                                    }
+                                }
                                 _ => {}
                             }
                             let snapshot = cfg.clone();
@@ -789,6 +862,7 @@ fn main() {
                                 c.always_on_top = snapshot.always_on_top;
                                 c.show_hidden = snapshot.show_hidden;
                                 c.treemap_max_tiles = snapshot.treemap_max_tiles;
+                                c.zoom_percent = snapshot.zoom_percent;
                             });
                             if reapply_theme {
                                 let sys_dark = windows_assoc::is_system_dark_mode();
@@ -828,7 +902,7 @@ fn main() {
                             let path = META.custom_css_path();
                             ensure_file_exists_with_comment(
                                 &path,
-                                "/* CaelDir custom CSS overrides */\n",
+                                "/* CaelDIR custom CSS overrides */\n",
                             );
                             let _ = windows_assoc::reveal_in_explorer(&path);
                         }
@@ -914,6 +988,10 @@ fn main() {
                                 c.recent_dirs.clear();
                             });
                             push_msg(wv, &ServerMessage::RecentUpdated { items: Vec::new() });
+                        }
+                        IpcRequest::Exit => {
+                            save_window_geometry(&window, &cfg.window, &cfg_writer);
+                            *control_flow = ControlFlow::Exit;
                         }
                     },
                 }

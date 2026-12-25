@@ -5,13 +5,29 @@
   const UI = window.CaelUI;
 
   const state = {
-    config: boot.config || {},
+    config: {
+      theme_mode: "system",
+      color_theme: "default",
+      boost_contrast: false,
+      backdrop_blur: false,
+      match_titlebar_color: true,
+      mica_backdrop: false,
+      gpu_acceleration: false,
+      show_ram_metrics: false,
+      always_on_top: false,
+      show_hidden: true,
+      treemap_max_tiles: 24,
+      zoom_percent: 100,
+      ...(boot.config || {}),
+    },
     themes: Array.isArray(boot.themes) ? boot.themes : [],
     recent: Array.isArray(boot.recent_display) ? boot.recent_display : [],
     effectiveTheme: boot.effective_theme || "light",
     scanGen: 0,
     queryId: 0,
     scanning: false,
+    statusText: "Ready",
+    metricsText: "",
     rootPath: null,
     rootDisplay: "",
     stats: null,
@@ -25,6 +41,10 @@
     filterText: "",
     filterExt: "",
     minSize: 0,
+    filterBarOpen: false,
+    showTreemap: true,
+    showExtensions: true,
+    expandedIds: new Set(),
     loadedRows: [],
     listingLimit: 1000,
     ramTimer: 0,
@@ -32,6 +52,7 @@
     isScrolling: false,
     scrollEndTimer: 0,
     scrollRaf: 0,
+    pendingFocusNodeId: null,
   };
 
   function postIpc(action, payload = {}) {
@@ -64,6 +85,35 @@
     return node;
   }
 
+  function clampZoom(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return 100;
+    return Math.max(50, Math.min(250, Math.round(n)));
+  }
+
+  function applyZoomScale() {
+    const pct = clampZoom(state.config.zoom_percent);
+    state.config.zoom_percent = pct;
+    document.documentElement.style.setProperty("--zoom-scale", String(pct / 100));
+  }
+
+  function setZoom(nextPct) {
+    const pct = clampZoom(nextPct);
+    state.config.zoom_percent = pct;
+    applyZoomScale();
+    postIpc("set_pref", { key: "zoom_percent", value: pct });
+    renderToolbar();
+    UI.announce(`Zoom ${pct}%`);
+  }
+
+  function stepZoom(delta) {
+    setZoom((state.config.zoom_percent || 100) + delta);
+  }
+
+  function resetZoom() {
+    setZoom(100);
+  }
+
   function applyThemePayload(msg) {
     const html = document.documentElement;
     if (msg.effective_theme) {
@@ -72,6 +122,7 @@
     }
     if (msg.theme_mode) {
       html.setAttribute("data-theme-mode", msg.theme_mode);
+      state.config.theme_mode = msg.theme_mode;
     }
     html.setAttribute("data-contrast", msg.boost_contrast ? "high" : "standard");
     html.setAttribute("data-backdrop-blur", msg.backdrop_blur ? "on" : "off");
@@ -84,6 +135,7 @@
       }
       styleEl.textContent = msg.css;
     }
+    renderToolbar();
   }
 
   function syncRamTimer() {
@@ -91,33 +143,15 @@
       clearInterval(state.ramTimer);
       state.ramTimer = 0;
     }
-    const sbMetrics = document.getElementById("sb-metrics");
     if (state.config.show_ram_metrics) {
       postIpc("request_ram_metrics");
       state.ramTimer = setInterval(() => {
         postIpc("request_ram_metrics");
       }, 4000);
-    } else if (sbMetrics) {
-      sbMetrics.classList.add("hidden");
-      sbMetrics.textContent = "";
+    } else {
+      state.metricsText = "";
     }
-  }
-
-  function updateToolbarButtons() {
-    const hasTree = Boolean(state.listing);
-    const hasParent = Boolean(state.listing && state.listing.parent_id !== null);
-    const selectedRow = getSelectedRow();
-    const canReveal = Boolean(
-      hasTree && (selectedRow ? selectedRow.kind !== "skipped_link" : true),
-    );
-    const btnRescan = document.getElementById("btn-rescan");
-    const btnUp = document.getElementById("btn-up");
-    const btnCopy = document.getElementById("btn-copy-path");
-    const btnReveal = document.getElementById("btn-reveal");
-    if (btnRescan) btnRescan.disabled = !state.rootPath && !state.scanning;
-    if (btnUp) btnUp.disabled = !hasParent;
-    if (btnCopy) btnCopy.disabled = !hasTree;
-    if (btnReveal) btnReveal.disabled = !canReveal;
+    renderStatusBar();
   }
 
   function getSelectedRow() {
@@ -125,41 +159,404 @@
     return state.loadedRows.find((r) => r.id === state.selectedNodeId) || null;
   }
 
-  function setStatus(text) {
-    const sb = document.getElementById("sb-status");
-    if (sb) sb.textContent = text;
+  function revealLabel() {
+    return boot.is_windows ? "Reveal Selected in Explorer" : "Reveal Selected in File Manager";
   }
 
-  function updateStatusBarStats() {
-    const counts = document.getElementById("sb-counts");
-    const skippedSep = document.getElementById("sb-skipped-sep");
-    const skipped = document.getElementById("sb-skipped");
-    const elapsed = document.getElementById("sb-elapsed");
-    if (!state.stats) {
-      if (counts) counts.textContent = "";
-      if (skippedSep) skippedSep.classList.add("hidden");
-      if (skipped) skipped.classList.add("hidden");
-      if (elapsed) elapsed.textContent = "";
-      return;
+  function setStatus(text) {
+    state.statusText = text;
+    renderStatusBar();
+  }
+
+  function renderStatusBar() {
+    const barEl = document.getElementById("status-bar");
+    if (!barEl) return;
+
+    const leftItems = [];
+    if (state.statusText) {
+      leftItems.push({
+        id: "sb-status",
+        text: state.statusText,
+        sepBefore: Boolean(state.config.show_ram_metrics && state.metricsText),
+      });
     }
-    const s = state.stats;
-    if (counts) {
-      counts.textContent = `${formatBytes(s.total_bytes)} · ${formatInt(s.scanned_files)} files · ${formatInt(s.scanned_dirs)} folders`;
+    if (state.stats) {
+      const s = state.stats;
+      const skipParts = [];
+      if (s.skipped_links > 0) skipParts.push(`${formatInt(s.skipped_links)} links skipped`);
+      if (s.skipped_errors > 0) skipParts.push(`${formatInt(s.skipped_errors)} errors`);
+      if (skipParts.length > 0) {
+        leftItems.push({
+          id: "sb-skipped",
+          text: skipParts.join(" · "),
+          mono: true,
+          sepBefore: true,
+        });
+      }
     }
-    const skipParts = [];
-    if (s.skipped_links > 0) skipParts.push(`${formatInt(s.skipped_links)} links skipped`);
-    if (s.skipped_errors > 0) skipParts.push(`${formatInt(s.skipped_errors)} errors`);
-    if (skipParts.length > 0 && skipped && skippedSep) {
-      skipped.textContent = skipParts.join(" · ");
-      skipped.classList.remove("hidden");
-      skippedSep.classList.remove("hidden");
-    } else if (skipped && skippedSep) {
-      skipped.classList.add("hidden");
-      skippedSep.classList.add("hidden");
+
+    const rightItems = [];
+    if (state.stats) {
+      const s = state.stats;
+      rightItems.push({
+        id: "sb-counts",
+        text: `${formatInt(s.scanned_files)} files · ${formatInt(s.scanned_dirs)} folders · ${formatBytes(s.total_bytes)}`,
+        mono: true,
+      });
+      if (s.elapsed_ms > 0) {
+        rightItems.push({
+          id: "sb-elapsed",
+          text: `${formatInt(s.elapsed_ms)} ms`,
+          mono: true,
+          sepBefore: true,
+        });
+      }
     }
-    if (elapsed) {
-      elapsed.textContent = `${formatInt(s.elapsed_ms)} ms`;
+
+    UI.renderStandardStatusBar(barEl, {
+      showMetrics: Boolean(state.config.show_ram_metrics),
+      metricsText: state.metricsText,
+      leftItems,
+      rightItems,
+    });
+  }
+
+  function cycleThemeMode() {
+    const order = ["system", "light", "dark"];
+    const cur = String(state.config.theme_mode || "system");
+    const next = order[(order.indexOf(cur) + 1) % order.length];
+    state.config.theme_mode = next;
+    postIpc("set_pref", { key: "theme_mode", value: next });
+    renderToolbar();
+    const label = next.charAt(0).toUpperCase() + next.slice(1);
+    UI.announce(`Theme mode: ${label}`);
+  }
+
+  function setThemeMode(mode) {
+    state.config.theme_mode = mode;
+    postIpc("set_pref", { key: "theme_mode", value: mode });
+    renderToolbar();
+  }
+
+  function toggleTreemap() {
+    state.showTreemap = !state.showTreemap;
+    const sec = document.getElementById("treemap-section");
+    if (sec) sec.classList.toggle("hidden", !state.showTreemap);
+    renderToolbar();
+  }
+
+  function toggleExtensions() {
+    state.showExtensions = !state.showExtensions;
+    renderExtensions();
+    renderToolbar();
+  }
+
+  function collapseAllFolders() {
+    if (!state.expandedIds.size) return;
+    state.expandedIds.clear();
+    if (state.listing) {
+      requestDirQuery(false);
     }
+    renderToolbar();
+    UI.announce("All folders collapsed.");
+  }
+
+  function buildMenuItems(kind) {
+    const hasTree = Boolean(state.listing);
+    const selectedRow = getSelectedRow();
+    const canReveal = Boolean(
+      hasTree && (selectedRow ? selectedRow.kind !== "skipped_link" : true),
+    );
+    const canRescan = Boolean(state.rootPath || state.scanning);
+
+    if (kind === "file") {
+      const items = [
+        {
+          label: "Open Folder…",
+          shortcut: "Ctrl+O",
+          shortcutAria: "Control+O",
+          onClick: () => postIpc("choose_folder"),
+        },
+        {
+          label: "Rescan",
+          shortcut: "Ctrl+R",
+          shortcutAria: "Control+R",
+          disabled: !canRescan,
+          onClick: () => {
+            UI.spinIconButton(document.getElementById("btn-rescan"));
+            postIpc("rescan");
+          },
+        },
+        {
+          label: revealLabel(),
+          disabled: !canReveal,
+          onClick: () => {
+            const targetId =
+              state.selectedNodeId !== null ? state.selectedNodeId : state.currentDirId;
+            postIpc("reveal_item", { scan_gen: state.scanGen, node_id: targetId });
+          },
+        },
+        { type: "divider" },
+        { type: "section", label: "Recent Folders" },
+      ];
+
+      if (state.recent.length > 0) {
+        state.recent.forEach((entry) => {
+          items.push({
+            label: entry.display,
+            title: entry.display,
+            onClick: () => postIpc("open_folder", { path: entry.path }),
+          });
+        });
+      } else {
+        items.push({ label: "No recent folders", disabled: true });
+      }
+      items.push({
+        label: "Clear Recent Folders",
+        disabled: state.recent.length === 0,
+        onClick: () => postIpc("clear_recent"),
+      });
+      items.push(
+        { type: "divider" },
+        {
+          label: "Preferences…",
+          shortcut: "Ctrl+,",
+          shortcutAria: "Control+,",
+          onClick: () => openPreferences(),
+        },
+        { type: "divider" },
+        {
+          label: "Exit",
+          shortcut: "Alt+F4",
+          onClick: () => postIpc("exit"),
+        },
+      );
+      return items;
+    }
+
+    if (kind === "edit") {
+      return [
+        {
+          label: "Copy Selected Path",
+          disabled: !hasTree,
+          onClick: () => {
+            const targetId =
+              state.selectedNodeId !== null ? state.selectedNodeId : state.currentDirId;
+            postIpc("copy_path", { scan_gen: state.scanGen, node_id: targetId });
+          },
+        },
+        {
+          label: "Copy Root Path",
+          disabled: !hasTree,
+          onClick: () => {
+            postIpc("copy_path", { scan_gen: state.scanGen, node_id: 0 });
+          },
+        },
+        { type: "divider" },
+        {
+          label: "Filter…",
+          shortcut: "Ctrl+F",
+          shortcutAria: "Control+F",
+          onClick: () => toggleFilterBar(true),
+        },
+      ];
+    }
+
+    if (kind === "view") {
+      const mode = String(state.config.theme_mode || "system");
+      return [
+        {
+          label: "Command Palette…",
+          shortcut: "Ctrl+K",
+          shortcutAria: "Control+K",
+          onClick: () => openPalette(),
+        },
+        { type: "divider" },
+        {
+          label: "Treemap",
+          role: "menuitemcheckbox",
+          checked: state.showTreemap,
+          onClick: () => toggleTreemap(),
+        },
+        {
+          label: "Extensions Panel",
+          role: "menuitemcheckbox",
+          checked: state.showExtensions,
+          onClick: () => toggleExtensions(),
+        },
+        {
+          label: "Collapse All Folders",
+          disabled: state.expandedIds.size === 0,
+          onClick: () => collapseAllFolders(),
+        },
+        { type: "divider" },
+        {
+          label: "Zoom In",
+          shortcut: "Ctrl+=",
+          shortcutAria: "Control+=",
+          onClick: () => stepZoom(10),
+        },
+        {
+          label: "Zoom Out",
+          shortcut: "Ctrl+-",
+          shortcutAria: "Control+-",
+          onClick: () => stepZoom(-10),
+        },
+        {
+          label: "Reset Zoom",
+          shortcut: "Ctrl+0",
+          shortcutAria: "Control+0",
+          onClick: () => resetZoom(),
+        },
+        { type: "divider" },
+        { type: "section", label: "Theme Mode" },
+        {
+          label: "System",
+          role: "menuitemradio",
+          checked: mode === "system",
+          onClick: () => setThemeMode("system"),
+        },
+        {
+          label: "Light",
+          role: "menuitemradio",
+          checked: mode === "light",
+          onClick: () => setThemeMode("light"),
+        },
+        {
+          label: "Dark",
+          role: "menuitemradio",
+          checked: mode === "dark",
+          onClick: () => setThemeMode("dark"),
+        },
+        { type: "divider" },
+        {
+          label: "Always on Top",
+          role: "menuitemcheckbox",
+          checked: Boolean(state.config.always_on_top),
+          shortcut: "Ctrl+Shift+P",
+          onClick: () => postIpc("toggle_always_on_top"),
+        },
+        {
+          label: "Show Memory Metrics",
+          role: "menuitemcheckbox",
+          checked: Boolean(state.config.show_ram_metrics),
+          onClick: () => {
+            const next = !state.config.show_ram_metrics;
+            state.config.show_ram_metrics = next;
+            postIpc("set_pref", { key: "show_ram_metrics", value: next });
+            syncRamTimer();
+          },
+        },
+      ];
+    }
+
+    return [];
+  }
+
+  function openMenu(kind, anchorId, focusFirst = true) {
+    const labels = {
+      file: "File menu",
+      edit: "Edit menu",
+      view: "View menu",
+    };
+    UI.openMenuPopover({
+      kind,
+      anchorId,
+      ariaLabel: labels[kind] || "Menu",
+      focusFirst,
+      items: buildMenuItems(kind),
+    });
+  }
+
+  function renderToolbar() {
+    const toolbarEl = document.getElementById("toolbar");
+    if (!toolbarEl) return;
+
+    const hasTree = Boolean(state.listing);
+    const hasParent = Boolean(state.listing && state.listing.parent_id !== null);
+    const canRescan = Boolean(state.rootPath || state.scanning);
+
+    const rightControls = [];
+    if (hasTree) {
+      rightControls.push({
+        id: "btn-treemap",
+        label: "Treemap",
+        title: "Toggle Treemap",
+        ariaLabel: "Toggle treemap",
+        ariaPressed: state.showTreemap,
+        active: state.showTreemap,
+        onClick: () => toggleTreemap(),
+      });
+    }
+
+    UI.renderStandardToolbar(toolbarEl, {
+      menus: [
+        { id: "file", kind: "file", label: "File", title: "File menu" },
+        { id: "edit", kind: "edit", label: "Edit", title: "Edit menu" },
+        { id: "view", kind: "view", label: "View", title: "View menu" },
+      ],
+      onOpenMenu: openMenu,
+      onCommands: () => openPalette(),
+      onAbout: () => openAbout(),
+      quickActions: [
+        {
+          id: "btn-up",
+          icon: "up",
+          title: "Parent Folder (Backspace / Alt+Up)",
+          ariaLabel: "Parent folder",
+          disabled: !hasParent,
+          onClick: () => {
+            if (state.listing && state.listing.parent_id !== null) {
+              navigateToDir(state.listing.parent_id);
+            }
+          },
+        },
+        {
+          id: "btn-rescan",
+          icon: "reload",
+          title: "Rescan (Ctrl+R / F5)",
+          ariaLabel: "Rescan folder",
+          disabled: !canRescan,
+          onClick: (e) => {
+            UI.spinIconButton(e.currentTarget);
+            postIpc("rescan");
+          },
+        },
+        {
+          id: "btn-extensions",
+          icon: "toc",
+          title: "Toggle Extensions Panel",
+          ariaLabel: "Toggle extensions panel",
+          ariaPressed: state.showExtensions,
+          active: state.showExtensions && state.extensions.length > 0,
+          onClick: () => toggleExtensions(),
+        },
+        {
+          id: "btn-filter",
+          icon: "search",
+          title: "Filter Items (Ctrl+F)",
+          ariaLabel: "Filter items",
+          ariaExpanded: state.filterBarOpen,
+          active: state.filterBarOpen,
+          onClick: () => toggleFilterBar(),
+        },
+      ],
+      rightControls,
+      zoom: {
+        percent: clampZoom(state.config.zoom_percent),
+        onOut: () => stepZoom(-10),
+        onReset: () => resetZoom(),
+        onIn: () => stepZoom(10),
+      },
+      theme: {
+        mode: String(state.config.theme_mode || "system"),
+        onCycle: () => cycleThemeMode(),
+      },
+      pin: {
+        active: Boolean(state.config.always_on_top),
+        onToggle: () => postIpc("toggle_always_on_top"),
+      },
+    });
   }
 
   function renderRecentDirs() {
@@ -224,9 +621,9 @@
     const clearBtn = document.getElementById("btn-clear-ext");
     if (!aside || !list) return;
 
-    if (!state.extensions.length) {
+    if (!state.extensions.length || !state.showExtensions) {
       aside.classList.add("hidden");
-      list.textContent = "";
+      if (!state.extensions.length) list.textContent = "";
       return;
     }
     aside.classList.remove("hidden");
@@ -266,9 +663,7 @@
         requestDirQuery(false);
         renderExtensions();
         UI.announce(
-          state.filterExt
-            ? `Filtering by ${stat.label} files.`
-            : "Extension filter cleared.",
+          state.filterExt ? `Filtering by ${stat.label} files.` : "Extension filter cleared.",
         );
       });
       list.appendChild(btn);
@@ -316,10 +711,11 @@
         if (n.tagName === "TR") n.setAttribute("aria-selected", "true");
       });
     }
-    updateToolbarButtons();
   }
 
   function renderTreemap(listing) {
+    const sec = document.getElementById("treemap-section");
+    if (sec) sec.classList.toggle("hidden", !state.showTreemap);
     const container = document.getElementById("treemap");
     const summary = document.getElementById("treemap-summary");
     if (!container) return;
@@ -327,7 +723,7 @@
     const tiles = listing && Array.isArray(listing.treemap) ? listing.treemap : [];
     if (summary) {
       summary.textContent = listing
-        ? `${formatBytes(listing.dir_size)} · ${formatInt(listing.filtered_children)} items`
+        ? `${formatBytes(listing.dir_size)} · ${formatInt(tiles.length)} tiles`
         : "";
     }
     if (!tiles.length) {
@@ -397,6 +793,22 @@
     });
   }
 
+  function toggleExpand(nodeId, forceState) {
+    const row = state.loadedRows.find((r) => r.id === nodeId);
+    if (row && (row.kind !== "dir" || !row.has_children)) return;
+    const isExp = state.expandedIds.has(nodeId);
+    const shouldExpand = typeof forceState === "boolean" ? forceState : !isExp;
+    if (shouldExpand === isExp) return;
+    if (shouldExpand) {
+      state.expandedIds.add(nodeId);
+    } else {
+      state.expandedIds.delete(nodeId);
+    }
+    state.pendingFocusNodeId = nodeId;
+    requestDirQuery(false);
+    renderToolbar();
+  }
+
   function renderTableRows(listing, append) {
     const tbody = document.getElementById("dir-table-body");
     const emptyMsg = document.getElementById("table-empty-msg");
@@ -420,6 +832,11 @@
     listing.rows.forEach((row) => {
       const tr = document.createElement("tr");
       tr.setAttribute("data-node-id", String(row.id));
+      if (row.parent_id !== null && row.parent_id !== undefined) {
+        tr.setAttribute("data-parent-id", String(row.parent_id));
+      }
+      tr.setAttribute("data-depth", String(row.depth || 0));
+      tr.setAttribute("aria-level", String((row.depth || 0) + 1));
       tr.setAttribute("tabindex", "0");
       tr.setAttribute("aria-selected", state.selectedNodeId === row.id ? "true" : "false");
       if (state.selectedNodeId === row.id) tr.classList.add("is-selected");
@@ -428,13 +845,46 @@
       const tdName = document.createElement("td");
       tdName.title = row.name;
       const nameInner = el("div", "cell-name-inner");
-      const iconText = row.kind === "dir" ? "▸" : row.kind === "skipped_link" ? "↗" : "·";
+      const depth = Number(row.depth) || 0;
+      if (depth > 0) {
+        nameInner.style.paddingInlineStart = `${depth * 18}px`;
+      }
+
+      const canExpand = row.kind === "dir" && Boolean(row.has_children);
+      if (canExpand) {
+        const disc = document.createElement("button");
+        disc.type = "button";
+        disc.className = "tree-disclosure";
+        disc.setAttribute("aria-expanded", row.is_expanded ? "true" : "false");
+        disc.setAttribute("aria-label", `${row.is_expanded ? "Collapse" : "Expand"} ${row.name}`);
+        disc.innerHTML = row.is_expanded ? UI.ICONS.chevronDown : UI.ICONS.chevronRight;
+        disc.addEventListener("click", (e) => {
+          e.stopPropagation();
+          selectNode(row.id);
+          toggleExpand(row.id);
+        });
+        disc.addEventListener("dblclick", (e) => {
+          e.stopPropagation();
+        });
+        nameInner.appendChild(disc);
+      } else {
+        const spacer = el("span", "tree-disclosure-spacer");
+        spacer.setAttribute("aria-hidden", "true");
+        nameInner.appendChild(spacer);
+      }
+
       const iconSpan = el(
         "span",
         `cell-icon ${row.kind === "dir" ? "is-dir" : row.kind === "skipped_link" ? "is-link" : ""}`,
-        iconText,
       );
       iconSpan.setAttribute("aria-hidden", "true");
+      if (row.kind === "dir") {
+        iconSpan.innerHTML = UI.ICONS.folder;
+      } else if (row.kind === "skipped_link") {
+        iconSpan.textContent = "↗";
+      } else {
+        iconSpan.textContent = "·";
+      }
       nameInner.appendChild(iconSpan);
       nameInner.appendChild(el("span", "cell-name-text", row.name));
       if (row.has_bidi) {
@@ -495,9 +945,47 @@
         );
       });
       tr.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" && row.kind === "dir") {
+        if (e.target instanceof Element && e.target.closest(".tree-disclosure")) {
+          return;
+        }
+        if (e.key === "ArrowRight") {
+          if (row.kind === "dir" && row.has_children) {
+            e.preventDefault();
+            if (!row.is_expanded) {
+              toggleExpand(row.id, true);
+            } else {
+              const next = tr.nextElementSibling;
+              if (next instanceof HTMLElement) {
+                next.focus();
+                const nid = Number(next.getAttribute("data-node-id"));
+                if (Number.isFinite(nid)) selectNode(nid);
+              }
+            }
+          }
+        } else if (e.key === "ArrowLeft") {
+          if (row.kind === "dir" && row.is_expanded) {
+            e.preventDefault();
+            toggleExpand(row.id, false);
+          } else if (depth > 0 && row.parent_id !== null && row.parent_id !== undefined) {
+            e.preventDefault();
+            const parentRow = tbody.querySelector(`tr[data-node-id="${row.parent_id}"]`);
+            if (parentRow instanceof HTMLElement) {
+              parentRow.focus();
+              selectNode(row.parent_id);
+            }
+          }
+        } else if (e.key === "Enter") {
+          if (row.kind === "dir") {
+            e.preventDefault();
+            if (row.has_children) {
+              toggleExpand(row.id);
+            } else {
+              navigateToDir(row.id);
+            }
+          }
+        } else if (e.key === " ") {
           e.preventDefault();
-          navigateToDir(row.id);
+          selectNode(row.id);
         } else if (e.key === "ArrowDown") {
           e.preventDefault();
           const next = tr.nextElementSibling;
@@ -521,6 +1009,15 @@
     });
     tbody.appendChild(frag);
 
+    if (state.pendingFocusNodeId !== null && !append) {
+      const targetId = state.pendingFocusNodeId;
+      state.pendingFocusNodeId = null;
+      const targetRow = tbody.querySelector(`tr[data-node-id="${targetId}"]`);
+      if (targetRow instanceof HTMLElement) {
+        targetRow.focus({ preventScroll: true });
+      }
+    }
+
     if (emptyMsg) {
       emptyMsg.classList.toggle("hidden", state.loadedRows.length > 0);
     }
@@ -538,6 +1035,7 @@
     state.listing = listing;
     state.currentDirId = listing.dir_id;
     document.getElementById("empty-state")?.classList.add("hidden");
+    document.getElementById("scanning-state")?.classList.add("hidden");
     document.getElementById("analyzer-view")?.classList.remove("hidden");
     renderBreadcrumbs(listing);
     updateSortHeaders();
@@ -545,15 +1043,66 @@
       renderTreemap(listing);
     }
     renderTableRows(listing, append);
-    updateToolbarButtons();
+    renderToolbar();
+  }
+
+  function clearResultsForNewScan(rootDisplay) {
+    state.rootPath = null;
+    state.rootDisplay = rootDisplay || "";
+    state.stats = null;
+    state.extensions = [];
+    state.listing = null;
+    state.loadedRows = [];
+    state.currentDirId = 0;
+    state.selectedNodeId = null;
+    state.hoveredNodeId = null;
+    state.filterExt = "";
+    state.expandedIds.clear();
+    state.pendingFocusNodeId = null;
+
+    const tbody = document.getElementById("dir-table-body");
+    if (tbody) tbody.textContent = "";
+    const treemap = document.getElementById("treemap");
+    if (treemap) treemap.textContent = "";
+    const treemapSummary = document.getElementById("treemap-summary");
+    if (treemapSummary) treemapSummary.textContent = "";
+    const extList = document.getElementById("extensions-list");
+    if (extList) extList.textContent = "";
+    document.getElementById("extensions-pane")?.classList.add("hidden");
+    const crumbs = document.getElementById("breadcrumb-bar");
+    if (crumbs) {
+      crumbs.textContent = "";
+      crumbs.classList.add("hidden");
+    }
+    const extSelect = document.getElementById("filter-ext");
+    if (extSelect) extSelect.value = "";
+    document.getElementById("table-empty-msg")?.classList.add("hidden");
+    document.getElementById("table-truncated-bar")?.classList.add("hidden");
+    const wrap = document.getElementById("dir-table-wrap");
+    if (wrap) wrap.scrollTop = 0;
+
+    document.getElementById("empty-state")?.classList.add("hidden");
+    document.getElementById("analyzer-view")?.classList.add("hidden");
+    document.getElementById("scan-banner")?.classList.add("hidden");
+    document.getElementById("scanning-state")?.classList.remove("hidden");
+
+    const scanTitle = document.getElementById("scanning-state-label");
+    const scanStats = document.getElementById("scanning-state-stats");
+    if (scanTitle) scanTitle.textContent = `Scanning ${state.rootDisplay}…`;
+    if (scanStats) scanStats.textContent = "";
+
+    setStatus("Scanning…");
+    renderToolbar();
   }
 
   function navigateToDir(dirId) {
     state.currentDirId = dirId;
     state.selectedNodeId = null;
+    state.expandedIds.clear();
     requestDirQuery(false);
     const wrap = document.getElementById("dir-table-wrap");
     if (wrap) wrap.scrollTop = 0;
+    renderToolbar();
   }
 
   function requestDirQuery(append = false) {
@@ -569,6 +1118,7 @@
       filter_text: state.filterText,
       filter_ext: state.filterExt || null,
       min_size: state.minSize > 0 ? state.minSize : null,
+      expanded_ids: Array.from(state.expandedIds),
       offset,
       limit: state.listingLimit,
     });
@@ -602,13 +1152,15 @@
     if (isDir) {
       addItem("Open Folder", false, () => navigateToDir(nodeId));
     }
-    addItem("Copy Path", false, () => postIpc("copy_path", { scan_gen: state.scanGen, node_id: nodeId }));
-    addItem("Reveal in File Manager", isSkippedLink, () =>
+    addItem("Copy Path", false, () =>
+      postIpc("copy_path", { scan_gen: state.scanGen, node_id: nodeId }),
+    );
+    addItem(revealLabel(), isSkippedLink, () =>
       postIpc("reveal_item", { scan_gen: state.scanGen, node_id: nodeId }),
     );
 
     menu.classList.remove("hidden");
-    const maxX = Math.max(8, window.innerWidth - 220);
+    const maxX = Math.max(8, window.innerWidth - 240);
     const maxY = Math.max(8, window.innerHeight - 130);
     menu.style.left = `${Math.min(x, maxX)}px`;
     menu.style.top = `${Math.min(y, maxY)}px`;
@@ -618,23 +1170,14 @@
 
   function toggleFilterBar(forceOpen) {
     const bar = document.getElementById("filter-bar");
-    const btn = document.getElementById("btn-filter");
     const input = document.getElementById("filter-text");
     if (!bar) return;
-    const shouldOpen = typeof forceOpen === "boolean" ? forceOpen : bar.classList.contains("hidden");
+    const shouldOpen =
+      typeof forceOpen === "boolean" ? forceOpen : bar.classList.contains("hidden");
+    state.filterBarOpen = shouldOpen;
     bar.classList.toggle("hidden", !shouldOpen);
-    if (btn) btn.setAttribute("aria-expanded", shouldOpen ? "true" : "false");
+    renderToolbar();
     if (shouldOpen && input) input.focus();
-  }
-
-  function cycleTheme() {
-    if (!state.themes.length) return;
-    const idx = state.themes.findIndex((t) => t.id === state.config.color_theme);
-    const next = state.themes[(idx + 1) % state.themes.length];
-    if (next) {
-      postIpc("set_pref", { key: "color_theme", value: next.id });
-      UI.showToast(`Theme: ${next.name}`);
-    }
   }
 
   function openPreferences() {
@@ -655,8 +1198,7 @@
             btn.type = "button";
             if (state.config.theme_mode === mode) btn.classList.add("active", "cael-active");
             btn.addEventListener("click", () => {
-              postIpc("set_pref", { key: "theme_mode", value: mode });
-              state.config.theme_mode = mode;
+              setThemeMode(mode);
               seg.querySelectorAll(".seg-btn").forEach((b) => {
                 b.classList.toggle("active", b === btn);
                 b.classList.toggle("cael-active", b === btn);
@@ -700,17 +1242,33 @@
           };
 
           panel.appendChild(
-            makeCheck("boost_contrast", "Boost UI Contrast", "Stronger borders and WCAG 2.1 AA accent highlights."),
+            makeCheck(
+              "boost_contrast",
+              "Boost UI Contrast",
+              "Stronger borders and WCAG 2.1 AA accent highlights.",
+            ),
           );
           panel.appendChild(
-            makeCheck("backdrop_blur", "Modal Backdrop Blur", "Blur background behind dialogs (uses extra GPU/CPU)."),
+            makeCheck(
+              "backdrop_blur",
+              "Modal Backdrop Blur",
+              "Blur background behind dialogs (uses extra GPU/CPU).",
+            ),
           );
           if (boot.is_windows) {
             panel.appendChild(
-              makeCheck("match_titlebar_color", "Match Titlebar Color", "Tint the Windows caption bar to match the active theme."),
+              makeCheck(
+                "match_titlebar_color",
+                "Match Titlebar Color",
+                "Tint the Windows caption bar to match the active theme.",
+              ),
             );
             panel.appendChild(
-              makeCheck("mica_backdrop", "Mica Window Backdrop", "Enable Windows 11 translucent Mica backdrop."),
+              makeCheck(
+                "mica_backdrop",
+                "Mica Window Backdrop",
+                "Enable Windows 11 translucent Mica backdrop.",
+              ),
             );
           }
 
@@ -788,7 +1346,7 @@
             syncRamTimer();
           });
           ramLbl.appendChild(ramCb);
-          ramLbl.appendChild(el("span", "", "Show RAM metrics in status bar"));
+          ramLbl.appendChild(el("span", "", "Show memory metrics in status bar"));
           ramRow.appendChild(ramLbl);
           ramRow.appendChild(
             el("div", "prefs-desc", "Off by default; zero polling occurs when disabled."),
@@ -819,7 +1377,7 @@
 
   function openAbout() {
     UI.openAboutModal({
-      name: boot.app_name || "CaelDir",
+      name: boot.app_name || "CaelDIR",
       version: boot.version || "0.1.0",
       description: boot.description || "Offline read-only disk usage & directory tree analyzer.",
       credits: "Licensed under MIT. Zero telemetry; offline by default.",
@@ -869,9 +1427,51 @@
           {
             badge: "Cmd",
             mode: "commands",
+            title: "Collapse All Folders",
+            sub: "",
+            run: () => collapseAllFolders(),
+          },
+          {
+            badge: "Cmd",
+            mode: "commands",
+            title: "Toggle Treemap",
+            sub: "",
+            run: () => toggleTreemap(),
+          },
+          {
+            badge: "Cmd",
+            mode: "commands",
+            title: "Toggle Extensions Panel",
+            sub: "",
+            run: () => toggleExtensions(),
+          },
+          {
+            badge: "Cmd",
+            mode: "commands",
             title: "Toggle Filter Bar",
             sub: "Ctrl+F",
             run: () => toggleFilterBar(),
+          },
+          {
+            badge: "Cmd",
+            mode: "commands",
+            title: "Zoom In",
+            sub: "Ctrl+=",
+            run: () => stepZoom(10),
+          },
+          {
+            badge: "Cmd",
+            mode: "commands",
+            title: "Zoom Out",
+            sub: "Ctrl+-",
+            run: () => stepZoom(-10),
+          },
+          {
+            badge: "Cmd",
+            mode: "commands",
+            title: "Reset Zoom",
+            sub: "Ctrl+0",
+            run: () => resetZoom(),
           },
           {
             badge: "Cmd",
@@ -897,7 +1497,7 @@
           {
             badge: "Cmd",
             mode: "commands",
-            title: "About CaelDir",
+            title: "About CaelDIR",
             sub: "",
             run: () => openAbout(),
           },
@@ -964,26 +1564,21 @@
     if (!msg || typeof msg !== "object") return;
     switch (msg.type) {
       case "scan_started":
+        if (typeof msg.scan_gen === "number" && msg.scan_gen < state.scanGen) return;
         state.scanGen = msg.scan_gen;
         state.scanning = true;
-        state.rootDisplay = msg.root_display || "";
-        document.getElementById("scan-banner")?.classList.remove("hidden");
-        {
-          const lbl = document.getElementById("scan-banner-label");
-          const stats = document.getElementById("scan-banner-stats");
-          if (lbl) lbl.textContent = `Scanning ${state.rootDisplay}…`;
-          if (stats) stats.textContent = "";
-        }
-        setStatus("Scanning…");
-        updateToolbarButtons();
+        clearResultsForNewScan(msg.root_display || "");
         break;
       case "scan_progress":
         if (msg.scan_gen !== state.scanGen) return;
         {
-          const stats = document.getElementById("scan-banner-stats");
-          if (stats && msg.stats) {
-            stats.textContent = `${formatInt(msg.stats.scanned_files)} files · ${formatBytes(msg.stats.total_bytes)}`;
-          }
+          const text = msg.stats
+            ? `${formatInt(msg.stats.scanned_files)} files · ${formatInt(msg.stats.scanned_dirs)} folders · ${formatBytes(msg.stats.total_bytes)}`
+            : "";
+          const stats = document.getElementById("scanning-state-stats");
+          if (stats) stats.textContent = text;
+          const bannerStats = document.getElementById("scan-banner-stats");
+          if (bannerStats) bannerStats.textContent = text;
         }
         break;
       case "scan_complete":
@@ -996,9 +1591,10 @@
         state.extensions = Array.isArray(msg.extensions) ? msg.extensions : [];
         state.filterExt = "";
         state.selectedNodeId = null;
+        state.expandedIds.clear();
         document.getElementById("scan-banner")?.classList.add("hidden");
+        document.getElementById("scanning-state")?.classList.add("hidden");
         setStatus("Ready");
-        updateStatusBarStats();
         renderExtensions();
         showAnalyzerListing(msg.listing, false);
         UI.announce(
@@ -1009,13 +1605,21 @@
         if (msg.scan_gen !== state.scanGen) return;
         state.scanning = false;
         document.getElementById("scan-banner")?.classList.add("hidden");
+        document.getElementById("scanning-state")?.classList.add("hidden");
+        if (!state.listing) {
+          document.getElementById("empty-state")?.classList.remove("hidden");
+        }
         setStatus("Scan cancelled");
         UI.announce("Scan cancelled.");
-        updateToolbarButtons();
+        renderToolbar();
         break;
       case "scan_error":
         state.scanning = false;
         document.getElementById("scan-banner")?.classList.add("hidden");
+        document.getElementById("scanning-state")?.classList.add("hidden");
+        if (!state.listing) {
+          document.getElementById("empty-state")?.classList.remove("hidden");
+        }
         setStatus("Scan blocked");
         UI.openAppDialog({
           id: 0,
@@ -1026,7 +1630,7 @@
           cancel_id: "ok",
           default_focus_id: "ok",
         });
-        updateToolbarButtons();
+        renderToolbar();
         break;
       case "dir_listing":
         if (msg.scan_gen !== state.scanGen || msg.query_id < state.queryId) return;
@@ -1051,18 +1655,19 @@
         break;
       case "config_updated":
         if (msg.config) {
-          state.config = msg.config;
+          state.config = { ...state.config, ...msg.config };
+          applyZoomScale();
           syncRamTimer();
+          renderToolbar();
         }
         break;
       case "update_result":
         UI.setUpdateResult(msg.result);
         break;
       case "ram_metrics": {
-        const elMetrics = document.getElementById("sb-metrics");
-        if (elMetrics && msg.metrics && state.config.show_ram_metrics) {
-          elMetrics.textContent = `RAM: ${formatBytes(msg.metrics.total_bytes)}`;
-          elMetrics.classList.remove("hidden");
+        if (msg.metrics && state.config.show_ram_metrics) {
+          state.metricsText = `RAM: ${formatBytes(msg.metrics.total_bytes)}`;
+          renderStatusBar();
         }
         break;
       }
@@ -1086,30 +1691,18 @@
   window.__caelReceive = handleServerMessage;
 
   function wireControls() {
-    document.getElementById("btn-open")?.addEventListener("click", () => postIpc("choose_folder"));
-    document.getElementById("btn-empty-open")?.addEventListener("click", () => postIpc("choose_folder"));
-    document.getElementById("btn-rescan")?.addEventListener("click", () => postIpc("rescan"));
-    document.getElementById("btn-up")?.addEventListener("click", () => {
-      if (state.listing && state.listing.parent_id !== null) {
-        navigateToDir(state.listing.parent_id);
-      }
-    });
-    document.getElementById("btn-filter")?.addEventListener("click", () => toggleFilterBar());
-    document.getElementById("btn-copy-path")?.addEventListener("click", () => {
-      if (!state.listing) return;
-      const targetId = state.selectedNodeId !== null ? state.selectedNodeId : state.currentDirId;
-      postIpc("copy_path", { scan_gen: state.scanGen, node_id: targetId });
-    });
-    document.getElementById("btn-reveal")?.addEventListener("click", () => {
-      if (!state.listing) return;
-      const targetId = state.selectedNodeId !== null ? state.selectedNodeId : state.currentDirId;
-      postIpc("reveal_item", { scan_gen: state.scanGen, node_id: targetId });
-    });
-    document.getElementById("btn-palette")?.addEventListener("click", () => openPalette());
-    document.getElementById("btn-prefs")?.addEventListener("click", () => openPreferences());
-    document.getElementById("btn-about")?.addEventListener("click", () => openAbout());
-    document.getElementById("btn-cancel-scan")?.addEventListener("click", () => postIpc("cancel_scan"));
-    document.getElementById("btn-clear-recent")?.addEventListener("click", () => postIpc("clear_recent"));
+    document
+      .getElementById("btn-empty-open")
+      ?.addEventListener("click", () => postIpc("choose_folder"));
+    document
+      .getElementById("btn-cancel-scan")
+      ?.addEventListener("click", () => postIpc("cancel_scan"));
+    document
+      .getElementById("btn-cancel-scan-empty")
+      ?.addEventListener("click", () => postIpc("cancel_scan"));
+    document
+      .getElementById("btn-clear-recent")
+      ?.addEventListener("click", () => postIpc("clear_recent"));
     document.getElementById("btn-clear-ext")?.addEventListener("click", () => {
       state.filterExt = "";
       const sel = document.getElementById("filter-ext");
@@ -1163,13 +1756,10 @@
         }
         updateSortHeaders();
         requestDirQuery(false);
-        UI.announce(
-          `Sorted by ${col}, ${state.sortDir === "asc" ? "ascending" : "descending"}.`,
-        );
+        UI.announce(`Sorted by ${col}, ${state.sortDir === "asc" ? "ascending" : "descending"}.`);
       });
     });
 
-    // Throttled scroll handling with scrollend feature detection (100ms fallback for WebKitGTK 4.1).
     const wrap = document.getElementById("dir-table-wrap");
     if (wrap) {
       const hasScrollEnd = "onscrollend" in window;
@@ -1210,14 +1800,24 @@
     const panes = ["#toolbar", "#treemap", "#dir-table-wrap", "#extensions-pane"];
     UI.wireGlobalShortcuts({
       onOpen: () => postIpc("choose_folder"),
-      onReload: () => postIpc("rescan"),
+      onReload: () => {
+        UI.spinIconButton(document.getElementById("btn-rescan"));
+        postIpc("rescan");
+      },
       onFind: () => toggleFilterBar(true),
       onCommandPalette: () => openPalette(),
       onPreferences: () => openPreferences(),
-      onCycleTheme: () => cycleTheme(),
+      onCycleTheme: () => cycleThemeMode(),
       onAlwaysOnTop: () => postIpc("toggle_always_on_top"),
       onFullscreen: () => postIpc("toggle_fullscreen"),
+      onZoomIn: () => stepZoom(10),
+      onZoomOut: () => stepZoom(-10),
+      onZoomReset: () => resetZoom(),
       onEscape: () => {
+        if (UI.getActivePopover()) {
+          UI.closeMenuPopover(true);
+          return true;
+        }
         const menu = document.getElementById("context-menu");
         if (menu && !menu.classList.contains("hidden")) {
           closeContextMenu();
@@ -1270,9 +1870,11 @@
     });
   }
 
+  applyZoomScale();
+  renderToolbar();
+  renderStatusBar();
   renderRecentDirs();
   updateSortHeaders();
-  updateToolbarButtons();
   syncRamTimer();
   wireControls();
   postIpc("ready");

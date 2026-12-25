@@ -10,6 +10,9 @@ pub const MAX_RECENT_DIRS: usize = 10;
 pub const MIN_TREEMAP_TILES: usize = 8;
 pub const MAX_TREEMAP_TILES: usize = 64;
 pub const DEFAULT_TREEMAP_TILES: usize = 24;
+pub const MIN_ZOOM_PERCENT: u32 = 50;
+pub const MAX_ZOOM_PERCENT: u32 = 250;
+pub const DEFAULT_ZOOM_PERCENT: u32 = 100;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -25,6 +28,7 @@ pub struct AppConfig {
     pub always_on_top: bool,
     pub show_hidden: bool,
     pub treemap_max_tiles: usize,
+    pub zoom_percent: u32,
     pub recent_dirs: Vec<String>,
     pub window: WindowGeometry,
 }
@@ -43,6 +47,7 @@ impl Default for AppConfig {
             always_on_top: false,
             show_hidden: true,
             treemap_max_tiles: DEFAULT_TREEMAP_TILES,
+            zoom_percent: DEFAULT_ZOOM_PERCENT,
             recent_dirs: Vec::new(),
             window: WindowGeometry::default(),
         }
@@ -56,6 +61,7 @@ impl ClampableConfig for AppConfig {
         self.treemap_max_tiles = self
             .treemap_max_tiles
             .clamp(MIN_TREEMAP_TILES, MAX_TREEMAP_TILES);
+        self.zoom_percent = self.zoom_percent.clamp(MIN_ZOOM_PERCENT, MAX_ZOOM_PERCENT);
         let mut cleaned = Vec::with_capacity(self.recent_dirs.len().min(MAX_RECENT_DIRS));
         for raw in self.recent_dirs.drain(..) {
             if !is_allowed_recent_entry(&raw) {
@@ -125,6 +131,7 @@ mod tests {
         let mut cfg = AppConfig {
             color_theme: "  ../../Nord!!  ".to_string(),
             treemap_max_tiles: 999,
+            zoom_percent: 999,
             recent_dirs: vec![
                 r"\\server\share\evil".to_string(),
                 r"\\.\PhysicalDrive0".to_string(),
@@ -146,6 +153,10 @@ mod tests {
         cfg.clamp();
         assert_eq!(cfg.color_theme, "nord");
         assert_eq!(cfg.treemap_max_tiles, MAX_TREEMAP_TILES);
+        assert_eq!(cfg.zoom_percent, MAX_ZOOM_PERCENT);
+        cfg.zoom_percent = 10;
+        cfg.clamp();
+        assert_eq!(cfg.zoom_percent, MIN_ZOOM_PERCENT);
         assert_eq!(cfg.window.width, Some(480));
         assert_eq!(cfg.window.height, Some(4320));
         assert_eq!(cfg.window.x, Some(-16000));

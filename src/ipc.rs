@@ -32,6 +32,8 @@ pub enum IpcRequest {
         #[serde(default)]
         min_size: Option<u64>,
         #[serde(default)]
+        expanded_ids: Vec<u32>,
+        #[serde(default)]
         offset: usize,
         #[serde(default)]
         limit: usize,
@@ -63,6 +65,7 @@ pub enum IpcRequest {
         id: u64,
         choice: String,
     },
+    Exit,
 }
 
 pub fn parse_ipc_request(raw: &str) -> Option<IpcRequest> {

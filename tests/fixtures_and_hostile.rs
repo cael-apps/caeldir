@@ -487,3 +487,122 @@ fn test_validate_reveal_target_deep_path_and_fail_closed() {
         "parent traversal escaping root (towards {sibling_marker}) must fail closed"
     );
 }
+
+#[test]
+fn test_expandable_tree_large_tree_inline_children_and_collapse() {
+    let root = fixture_dir("large-tree");
+    let gen = Arc::new(AtomicU64::new(1));
+    let tree = scan_directory_with_progress(&root, gen, 1, |_| {}).expect("scan large-tree");
+
+    // Collapsed baseline: all rows at depth 0.
+    let collapsed = tree.query_dir(&DirQuery {
+        dir_id: 0,
+        sort_col: SortColumn::Size,
+        sort_dir: SortDirection::Desc,
+        show_hidden: true,
+        ..Default::default()
+    });
+    assert!(!collapsed.rows.is_empty());
+    assert!(collapsed.rows.iter().all(|r| r.depth == 0));
+    assert!(collapsed.rows.iter().all(|r| !r.is_expanded));
+
+    let expandable_dir = collapsed
+        .rows
+        .iter()
+        .find(|r| r.kind == EntryKind::Dir && r.has_children)
+        .expect("expected at least one expandable dir at root");
+    let target_id = expandable_dir.id;
+
+    // Expand target dir: its sorted children appear inline immediately after it at depth 1.
+    let expanded = tree.query_dir(&DirQuery {
+        dir_id: 0,
+        sort_col: SortColumn::Name,
+        sort_dir: SortDirection::Asc,
+        show_hidden: true,
+        expanded_ids: vec![target_id],
+        ..Default::default()
+    });
+    let parent_pos = expanded
+        .rows
+        .iter()
+        .position(|r| r.id == target_id)
+        .expect("expanded dir should be present");
+    assert!(expanded.rows[parent_pos].is_expanded);
+    assert!(expanded.rows[parent_pos].has_children);
+
+    let child_rows: Vec<_> = expanded.rows[parent_pos + 1..]
+        .iter()
+        .take_while(|r| r.depth == 1)
+        .collect();
+    assert!(!child_rows.is_empty(), "expected inline depth-1 children");
+    assert!(child_rows.iter().all(|r| r.parent_id == Some(target_id)));
+
+    // Verify inline children are sorted ascending by name (case-insensitive).
+    for pair in child_rows.windows(2) {
+        assert!(
+            pair[0].name.to_lowercase() <= pair[1].name.to_lowercase(),
+            "children out of order: {} vs {}",
+            pair[0].name,
+            pair[1].name
+        );
+    }
+
+    // Collapsing again hides all depth-1 rows.
+    let recollapsed = tree.query_dir(&DirQuery {
+        dir_id: 0,
+        sort_col: SortColumn::Name,
+        sort_dir: SortDirection::Asc,
+        show_hidden: true,
+        expanded_ids: Vec::new(),
+        ..Default::default()
+    });
+    assert!(recollapsed.rows.iter().all(|r| r.depth == 0));
+    assert_eq!(recollapsed.rows.len(), collapsed.rows.len());
+}
+
+#[test]
+fn test_skipped_link_never_expandable() {
+    let root = fixture_dir("symlink-tree");
+    let gen = Arc::new(AtomicU64::new(1));
+    let tree = scan_directory_with_progress(&root, gen, 1, |_| {}).expect("scan symlink-tree");
+
+    let link_node = tree
+        .nodes
+        .iter()
+        .find(|n| n.parent == Some(0) && n.name_raw == "escape")
+        .expect("expected escape skipped link");
+    assert_eq!(link_node.kind, EntryKind::SkippedLink);
+
+    let listing = tree.query_dir(&DirQuery {
+        dir_id: 0,
+        show_hidden: true,
+        expanded_ids: vec![link_node.id, link_node.id],
+        ..Default::default()
+    });
+    let pos = listing
+        .rows
+        .iter()
+        .position(|r| r.id == link_node.id)
+        .expect("skipped link row should appear");
+    assert!(!listing.rows[pos].has_children);
+    assert!(!listing.rows[pos].is_expanded);
+    assert!(
+        listing.rows.iter().all(|r| r.depth == 0),
+        "skipped link must never emit descendants"
+    );
+}
+
+#[test]
+fn test_scan_started_event_serialization() {
+    let msg = caeldir::ipc::ServerMessage::ScanStarted {
+        scan_gen: 7,
+        root_display: strip_bidi_controls("C:\\tmp\\\u{202E}folder"),
+    };
+    let val = serde_json::to_value(&msg).expect("serialize scan_started");
+    assert_eq!(val["type"], "scan_started");
+    assert_eq!(val["scan_gen"], 7);
+    assert_eq!(val["root_display"], "C:\\tmp\\folder");
+    assert!(!contains_bidi_control(
+        val["root_display"].as_str().unwrap()
+    ));
+}

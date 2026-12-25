@@ -1,4 +1,4 @@
-# CaelDir
+# CaelDIR
 
 **A fast, single-binary offline disk usage & directory tree analyzer for Windows and Linux written in Rust.**
 
@@ -22,8 +22,9 @@ Inspect folder sizes, deeply nested directory trees, and disk usage distribution
 | `Backspace` / `Alt+Up` | Go to parent folder |
 | `Ctrl+K` | Command Palette (`>` commands, `@` themes, `#` extensions) |
 | `Ctrl+,` | Preferences |
-| `Ctrl+Shift+T` | Cycle color theme |
+| `Ctrl+Shift+T` | Cycle theme mode (System / Light / Dark) |
 | `Ctrl+Shift+P` | Toggle Always on Top |
+| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom In / Zoom Out / Reset Zoom |
 | `F11` | Toggle Fullscreen |
 | `F6` / `Shift+F6` | Cycle focus across panes |
 | `Shift+F10` / `ContextMenu` | Open item context menu (Open, Copy Path, Reveal) |
@@ -45,7 +46,7 @@ Scanning arbitrary directories and downloaded archives treats filesystem metadat
 Portable binary (`caeldir-windows-x64.exe` / `caeldir-windows-arm64.exe`) and Winget package (once published):
 
 ```powershell
-winget install Cael.CaelDir
+winget install Cael.CaelDIR
 ```
 
 ```powershell
@@ -69,9 +70,9 @@ caeldir /path/to/folder
 
 ### Data Locations
 
-- Settings & recent paths: `%APPDATA%\Cael\CaelDir\config.toml` (Windows) / `~/.config/cael/caeldir/config.toml` (Linux)
-- Custom themes & CSS overrides: `%APPDATA%\Cael\CaelDir\themes\*.css` and `custom.css` (Windows) / `~/.config/cael/caeldir/themes/*.css` and `custom.css` (Linux)
-- WebView profile cache: `%LOCALAPPDATA%\Cael\CaelDir\WebView2` (Windows) / `~/.local/share/cael/caeldir/WebKit` (Linux)
+- Settings & recent paths: `%APPDATA%\Cael\CaelDIR\config.toml` (Windows) / `~/.config/cael/caeldir/config.toml` (Linux)
+- Custom themes & CSS overrides: `%APPDATA%\Cael\CaelDIR\themes\*.css` and `custom.css` (Windows) / `~/.config/cael/caeldir/themes/*.css` and `custom.css` (Linux)
+- WebView profile cache: `%LOCALAPPDATA%\Cael\CaelDIR\WebView2` (Windows) / `~/.local/share/cael/caeldir/WebKit` (Linux)
 
 ## Building from Source
 
@@ -102,7 +103,7 @@ cargo build --release
 
 This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
 
-- **Zero telemetry:** CaelDir collects no analytics, usage metrics, crash reports, or personal data. All preferences and local history remain on your device.
+- **Zero telemetry:** CaelDIR collects no analytics, usage metrics, crash reports, or personal data. All preferences and local history remain on your device.
 - **User-initiated network requests only:** Clicking **Check for Updates…** in the **About** dialog sends a single HTTPS request to the GitHub Releases API (`https://api.github.com/repos/cael-apps/caeldir/releases/latest`) to check the latest tag.
 
 ## Code Signing Policy

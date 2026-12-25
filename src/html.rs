@@ -118,7 +118,7 @@ pub fn build_index_html(
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="{csp}">
-<title>CaelDir</title>
+<title>CaelDIR</title>
 <link rel="stylesheet" href="/cael/base-tokens.css">
 <link rel="stylesheet" href="/cael/chrome.css">
 <link rel="stylesheet" href="/app.css">
@@ -129,31 +129,7 @@ pub fn build_index_html(
 <div id="app-root">
   {skip_link}
   {sr_announcer}
-  <header id="toolbar" role="toolbar" aria-label="CaelDir toolbar">
-    <div class="tb-group">
-      <button class="tb-btn tb-primary-action" id="btn-open" type="button" title="Choose Folder (Ctrl+O)">
-        <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M1.75 1A1.75 1.75 0 0 0 0 2.75v10.5C0 14.216.784 15 1.75 15h12.5A1.75 1.75 0 0 0 16 13.25v-8.5A1.75 1.75 0 0 0 14.25 3H7.5a.25.25 0 0 1-.2-.1l-.9-1.2C6.07 1.26 5.55 1 5 1H1.75Z"/></svg>
-        <span>Open Folder</span>
-      </button>
-      <button class="tb-btn" id="btn-rescan" type="button" title="Rescan (Ctrl+R / F5)" disabled>
-        <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M1.705 8.005a.75.75 0 0 1 .834.656 5.5 5.5 0 0 0 9.592 2.97l-1.204-1.204a.25.25 0 0 1 .177-.427h3.646a.25.25 0 0 1 .25.25v3.646a.25.25 0 0 1-.427.177l-1.38-1.38A7.002 7.002 0 0 1 1.05 8.84a.75.75 0 0 1 .656-.834ZM8 2.5a5.487 5.487 0 0 0-4.131 1.869l1.204 1.204A.25.25 0 0 1 4.896 6H1.25A.25.25 0 0 1 1 5.75V2.104a.25.25 0 0 1 .427-.177l1.38 1.38A7.002 7.002 0 0 1 14.95 7.16a.75.75 0 0 1-1.49.178A5.5 5.5 0 0 0 8 2.5Z"/></svg>
-        <span>Rescan</span>
-      </button>
-      <button class="tb-btn" id="btn-up" type="button" title="Parent Folder (Backspace / Alt+Up)" disabled>
-        <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M3.22 7.78a.75.75 0 0 1 0-1.06l4.25-4.25a.75.75 0 0 1 1.06 0l4.25 4.25a.751.751 0 0 1-.018 1.042.751.751 0 0 1-1.042.018L8.75 4.81v7.44a.75.75 0 0 1-1.5 0V4.81L4.28 7.78a.75.75 0 0 1-1.06 0Z"/></svg>
-        <span>Up</span>
-      </button>
-      <div class="tb-sep" aria-hidden="true"></div>
-      <button class="tb-btn" id="btn-filter" type="button" title="Filter Items (Ctrl+F)" aria-expanded="false" aria-controls="filter-bar">Filter</button>
-      <button class="tb-btn" id="btn-copy-path" type="button" title="Copy Selected Path" disabled>Copy Path</button>
-      <button class="tb-btn" id="btn-reveal" type="button" title="Reveal in File Manager" disabled>Reveal</button>
-    </div>
-    <div class="tb-group">
-      <button class="tb-btn" id="btn-palette" type="button" title="Command Palette (Ctrl+K)">Commands</button>
-      <button class="tb-btn" id="btn-prefs" type="button" title="Preferences (Ctrl+,)">Preferences</button>
-      <button class="tb-btn" id="btn-about" type="button" title="About CaelDir">About</button>
-    </div>
-  </header>
+  <header id="toolbar" role="toolbar" aria-label="CaelDIR toolbar"></header>
 
   <nav id="breadcrumb-bar" class="breadcrumb-bar hidden" aria-label="Directory path"></nav>
 
@@ -187,10 +163,10 @@ pub fn build_index_html(
 
   <div id="workspace" class="workspace">
     <main id="main-pane" class="main-pane" tabindex="-1">
-      <section id="empty-state" class="empty-state" aria-label="Welcome to CaelDir">
+      <section id="empty-state" class="empty-state" aria-label="Welcome to CaelDIR">
         <div class="empty-card">
           <img class="empty-icon" src="/icon-128.png" alt="">
-          <h1>CaelDir</h1>
+          <h1>CaelDIR</h1>
           <p class="empty-subtitle">Offline read-only disk usage &amp; directory tree analyzer.</p>
           <div class="empty-actions">
             <button class="about-btn about-btn-primary" id="btn-empty-open" type="button">Choose Folder…</button>
@@ -206,8 +182,19 @@ pub fn build_index_html(
         </div>
       </section>
 
+      <section id="scanning-state" class="scanning-state hidden" aria-label="Scanning folder">
+        <div class="scanning-card">
+          <p id="scanning-state-label" class="scanning-title">Scanning…</p>
+          <p id="scanning-state-stats" class="scanning-stats sb-mono"></p>
+          <progress id="scanning-state-progress" aria-label="Folder scan progress"></progress>
+          <div class="scanning-actions">
+            <button class="about-btn" id="btn-cancel-scan-empty" type="button">Cancel</button>
+          </div>
+        </div>
+      </section>
+
       <section id="analyzer-view" class="analyzer-view hidden" aria-label="Disk usage analysis">
-        <div class="treemap-section">
+        <div id="treemap-section" class="treemap-section">
           <div class="section-bar">
             <span class="section-title">Size Map</span>
             <span id="treemap-summary" class="section-meta sb-mono"></span>
@@ -247,19 +234,7 @@ pub fn build_index_html(
     </aside>
   </div>
 
-  <footer id="status-bar" role="contentinfo">
-    <div class="sb-left-zone">
-      <span id="sb-status" class="sb-item">Ready</span>
-      <span class="sb-sep" aria-hidden="true"></span>
-      <span id="sb-counts" class="sb-item sb-mono"></span>
-      <span class="sb-sep hidden" id="sb-skipped-sep" aria-hidden="true"></span>
-      <span id="sb-skipped" class="sb-item sb-mono hidden"></span>
-    </div>
-    <div class="sb-right-zone">
-      <span id="sb-metrics" class="sb-item sb-metrics sb-mono hidden"></span>
-      <span id="sb-elapsed" class="sb-item sb-mono"></span>
-    </div>
-  </footer>
+  <footer id="status-bar" role="contentinfo"></footer>
 
   {overlays}
 </div>

@@ -42,11 +42,11 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "FileDescription", "CaelDir Disk Usage & Directory Analyzer"
+            VALUE "FileDescription", "CaelDIR Disk Usage & Directory Analyzer"
             VALUE "FileVersion", "{pkg_ver}"
             VALUE "InternalName", "caeldir"
             VALUE "OriginalFilename", "caeldir.exe"
-            VALUE "ProductName", "CaelDir"
+            VALUE "ProductName", "CaelDIR"
             VALUE "ProductVersion", "{pkg_ver}"
         END
     END

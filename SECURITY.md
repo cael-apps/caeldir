@@ -17,7 +17,7 @@ Include a clear description of the issue, reproduction steps (or a minimal direc
 
 ## Security Architecture Summary
 
-CaelDir treats scanned filesystem trees, directory entries, symlinks, and filenames as untrusted input:
+CaelDIR treats scanned filesystem trees, directory entries, symlinks, and filenames as untrusted input:
 - UNC network shares (`\\server\share\...`, `//server/share/...`), raw device paths (`\\?\GLOBALROOT\...`, `\\.\...`), and NTFS Alternate Data Stream colons are blocked before filesystem canonicalization.
 - Directory traversal never follows symlinks, junctions, or untrusted reparse points across scan boundaries, protecting against symlink loops and root-escape links.
 - Filenames and error messages strip Unicode bidirectional (BiDi) control characters and escape HTML/JS/CSS outputs before rendering.
