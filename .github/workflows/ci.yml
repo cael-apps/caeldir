@@ -1,0 +1,225 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  schedule:
+    - cron: "0 8 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-and-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Verify Tier 1 repository baseline and icons
+        shell: pwsh
+        run: |
+          $required = @(
+            "README.md",
+            "CHANGELOG.md",
+            "LICENSE",
+            "SECURITY.md",
+            ".gitignore",
+            ".editorconfig",
+            ".gitattributes",
+            ".cargo/config.toml.example",
+            ".github/dependabot.yml",
+            "scripts/setup-local.ps1",
+            "scripts/generate-icon.ps1",
+            "scripts/build-icon-source.ps1",
+            "scripts/generate-fixtures.ps1",
+            "assets/icon-source.png",
+            "assets/icon.ico",
+            "assets/icon_64.rgba",
+            "assets/icon-512.png",
+            "assets/icon-256.png",
+            "assets/icon-128.png"
+          )
+          foreach ($f in $required) {
+            if (-not (Test-Path -LiteralPath $f)) {
+              throw "Missing required baseline file: $f"
+            }
+          }
+          $rgbaLen = (Get-Item -LiteralPath "assets/icon_64.rgba").Length
+          if ($rgbaLen -ne 16384) {
+            throw "Expected assets/icon_64.rgba to be 16384 bytes, got $rgbaLen"
+          }
+
+      - name: Verify deterministic synthetic fixtures (double run)
+        shell: powershell
+        run: |
+          powershell -ExecutionPolicy Bypass -File scripts\generate-fixtures.ps1
+          powershell -ExecutionPolicy Bypass -File scripts\generate-fixtures.ps1
+          $largeFiles = (Get-ChildItem -LiteralPath "fixtures\generated\large-tree" -Recurse -File).Count
+          if ($largeFiles -lt 2500) {
+            throw "Expected >= 2500 files in fixtures\generated\large-tree, got $largeFiles"
+          }
+          if (-not (Test-Path -LiteralPath "fixtures\generated\symlink-tree\manifest.txt")) {
+            throw "Missing fixtures\generated\symlink-tree\manifest.txt"
+          }
+          if (-not (Test-Path -LiteralPath "fixtures\generated\hostile-names\bidi-manifest.json")) {
+            throw "Missing fixtures\generated\hostile-names\bidi-manifest.json"
+          }
+          $status = git status --porcelain
+          if ($status) {
+            throw "Working tree dirty after generating fixtures:`n$status"
+          }
+
+      - name: Check Cargo presence
+        id: cargo_check
+        shell: pwsh
+        run: |
+          $hasCargo = Test-Path -LiteralPath "Cargo.toml"
+          $hasWinget = Test-Path -LiteralPath "packaging/winget"
+          $hasBiome = (Test-Path -LiteralPath "biome.json") -and ((Test-Path -LiteralPath "assets/app.js") -or (Test-Path -LiteralPath "assets/viewer.js"))
+          "has_cargo=$hasCargo" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "has_winget=$hasWinget" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "has_biome=$hasBiome" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Setup MSVC environment
+        if: steps.cargo_check.outputs.has_cargo == 'true'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install Rust toolchain
+        if: steps.cargo_check.outputs.has_cargo == 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cargo cache
+        if: steps.cargo_check.outputs.has_cargo == 'true'
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        if: steps.cargo_check.outputs.has_cargo == 'true'
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        if: steps.cargo_check.outputs.has_cargo == 'true'
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Test
+        if: steps.cargo_check.outputs.has_cargo == 'true'
+        run: cargo test
+
+      - name: Setup Biome
+        if: steps.cargo_check.outputs.has_biome == 'true'
+        uses: biomejs/setup-biome@v2
+        with:
+          version: "2.6.10"
+
+      - name: Lint frontend assets with Biome
+        if: steps.cargo_check.outputs.has_biome == 'true'
+        shell: pwsh
+        run: |
+          $targets = @("assets/app.js", "assets/app.css", "assets/viewer.js", "assets/viewer.css", "themes") | Where-Object { Test-Path -LiteralPath $_ }
+          if ($targets.Count -gt 0) {
+            biome lint @targets
+          }
+
+      - name: Validate Winget manifest
+        if: steps.cargo_check.outputs.has_winget == 'true'
+        shell: pwsh
+        run: |
+          $tempManifest = Join-Path $env:RUNNER_TEMP "winget-validate"
+          Copy-Item -Path "packaging\winget" -Destination $tempManifest -Recurse -Force
+          $installerFile = Join-Path $tempManifest "Cael.CaelDir.installer.yaml"
+          $updated = (Get-Content -Raw $installerFile) `
+            -replace "REPLACE_WITH_X64_RELEASE_SHA256", ("0" * 64) `
+            -replace "REPLACE_WITH_ARM64_RELEASE_SHA256", ("1" * 64)
+          Set-Content -Path $installerFile -Value $updated -NoNewline
+          winget validate --manifest $tempManifest --disable-interactivity
+
+  check-and-test-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Verify Tier 1 repository baseline and PII hygiene
+        run: |
+          for f in README.md CHANGELOG.md LICENSE SECURITY.md .gitignore .editorconfig .gitattributes \
+                   .cargo/config.toml.example .github/dependabot.yml scripts/setup-local.ps1 \
+                   scripts/generate-icon.ps1 scripts/build-icon-source.ps1 scripts/generate-fixtures.ps1 \
+                   assets/icon-source.png assets/icon.ico assets/icon_64.rgba \
+                   assets/icon-512.png assets/icon-256.png assets/icon-128.png; do
+            test -f "$f" || { echo "Missing $f"; exit 1; }
+          done
+          test "$(wc -c < assets/icon_64.rgba)" -eq 16384
+          if git grep -nIE '(C:\\[U]sers\\|/[U]sers/|/[h]ome/|[.]lan[.]|[a-z0-9-]+[.]local/|[a-z0-9-]+[.]internal/)' -- . ':!.githooks/*' ':!scripts/setup-local.ps1'; then
+            echo "PII or private hostname detected in tracked files."
+            exit 1
+          fi
+
+      - name: Check Cargo presence
+        id: cargo_check
+        run: |
+          if [ -f Cargo.toml ]; then
+            echo "has_cargo=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_cargo=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install GTK and WebKitGTK dependencies
+        if: steps.cargo_check.outputs.has_cargo == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev pkg-config fontconfig
+
+      - name: Install Rust toolchain
+        if: steps.cargo_check.outputs.has_cargo == 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cargo cache
+        if: steps.cargo_check.outputs.has_cargo == 'true'
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        if: steps.cargo_check.outputs.has_cargo == 'true'
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        if: steps.cargo_check.outputs.has_cargo == 'true'
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Test
+        if: steps.cargo_check.outputs.has_cargo == 'true'
+        run: cargo test
+
+      - name: Build release binary
+        if: steps.cargo_check.outputs.has_cargo == 'true'
+        run: cargo build --release
+
+  security-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check Cargo.lock presence
+        id: lock_check
+        run: |
+          if [ -f Cargo.lock ]; then
+            echo "has_lock=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_lock=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Skip audit before Cargo.lock exists
+        if: steps.lock_check.outputs.has_lock != 'true'
+        run: echo "No Cargo.lock present yet (Wave 0 prep); skipping cargo-audit."
+
+      - name: Install cargo-audit
+        if: steps.lock_check.outputs.has_lock == 'true'
+        uses: taiki-e/install-action@cargo-audit
+
+      - name: Run RustSec audit
+        if: steps.lock_check.outputs.has_lock == 'true'
+        run: cargo audit

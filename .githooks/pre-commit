@@ -1,0 +1,30 @@
+#!/usr/bin/env sh
+set -eu
+
+if [ -f Cargo.toml ]; then
+  echo "[pre-commit] Checking Rust formatting..."
+  cargo fmt --all -- --check
+fi
+
+echo "[pre-commit] Checking staged diff for local paths or private hostnames..."
+added_lines=$(git diff --cached --diff-filter=ACM -U0 -- . ':!.githooks/*' ':!scripts/setup-local.ps1' | grep '^+' | grep -v '^+++' || true)
+if [ -n "$added_lines" ]; then
+  if printf '%s\n' "$added_lines" | grep -qiE '(C:\\Users\\|/Users/|/home/|\.lan\.|[a-z0-9-]+\.local/|[a-z0-9-]+\.internal/)'; then
+    echo "ERROR: Staged diff appears to contain a local user path or private LAN hostname." >&2
+    exit 1
+  fi
+fi
+
+if [ -f biome.json ] && command -v biome >/dev/null 2>&1; then
+  targets=""
+  for path in assets/viewer.js assets/viewer.css assets/app.js assets/app.css themes; do
+    if [ -e "$path" ]; then
+      targets="$targets $path"
+    fi
+  done
+  if [ -n "$targets" ]; then
+    echo "[pre-commit] Running Biome lint..."
+    # shellcheck disable=SC2086
+    biome lint $targets
+  fi
+fi
