@@ -1,0 +1,170 @@
+use cael_core::themes::sanitize_theme_id;
+use cael_core::util::{has_ntfs_ads_colon, is_unc_or_device_path_str, paths_equal};
+use cael_shell::appearance::ThemeMode;
+use cael_shell::config_store::ClampableConfig;
+use cael_shell::window::WindowGeometry;
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+pub const MAX_RECENT_DIRS: usize = 10;
+pub const MIN_TREEMAP_TILES: usize = 8;
+pub const MAX_TREEMAP_TILES: usize = 64;
+pub const DEFAULT_TREEMAP_TILES: usize = 24;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppConfig {
+    pub theme_mode: ThemeMode,
+    pub color_theme: String,
+    pub boost_contrast: bool,
+    pub backdrop_blur: bool,
+    pub match_titlebar_color: bool,
+    pub mica_backdrop: bool,
+    pub gpu_acceleration: bool,
+    pub show_ram_metrics: bool,
+    pub always_on_top: bool,
+    pub show_hidden: bool,
+    pub treemap_max_tiles: usize,
+    pub recent_dirs: Vec<String>,
+    pub window: WindowGeometry,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            theme_mode: ThemeMode::System,
+            color_theme: "default".to_string(),
+            boost_contrast: false,
+            backdrop_blur: false,
+            match_titlebar_color: true,
+            mica_backdrop: false,
+            gpu_acceleration: false,
+            show_ram_metrics: false,
+            always_on_top: false,
+            show_hidden: true,
+            treemap_max_tiles: DEFAULT_TREEMAP_TILES,
+            recent_dirs: Vec::new(),
+            window: WindowGeometry::default(),
+        }
+    }
+}
+
+impl ClampableConfig for AppConfig {
+    fn clamp(&mut self) {
+        self.window.clamp();
+        self.color_theme = sanitize_theme_id(&self.color_theme);
+        self.treemap_max_tiles = self
+            .treemap_max_tiles
+            .clamp(MIN_TREEMAP_TILES, MAX_TREEMAP_TILES);
+        let mut cleaned = Vec::with_capacity(self.recent_dirs.len().min(MAX_RECENT_DIRS));
+        for raw in self.recent_dirs.drain(..) {
+            if !is_allowed_recent_entry(&raw) {
+                continue;
+            }
+            let p = Path::new(&raw);
+            if cleaned
+                .iter()
+                .any(|existing: &String| paths_equal(Path::new(existing), p))
+            {
+                continue;
+            }
+            cleaned.push(raw);
+            if cleaned.len() >= MAX_RECENT_DIRS {
+                break;
+            }
+        }
+        self.recent_dirs = cleaned;
+    }
+}
+
+impl AppConfig {
+    pub fn record_recent_dir(&mut self, path: &str) {
+        if !is_allowed_recent_entry(path) {
+            return;
+        }
+        let target = Path::new(path);
+        self.recent_dirs
+            .retain(|existing| !paths_equal(Path::new(existing), target));
+        self.recent_dirs.insert(0, path.to_string());
+        if self.recent_dirs.len() > MAX_RECENT_DIRS {
+            self.recent_dirs.truncate(MAX_RECENT_DIRS);
+        }
+    }
+}
+
+fn is_allowed_recent_entry(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || raw.contains('\0') {
+        return false;
+    }
+    if is_unc_or_device_path_str(trimmed) {
+        return false;
+    }
+    if has_ntfs_ads_colon(Path::new(trimmed)) {
+        return false;
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_config_clamp_bounds_and_sanitization() {
+        let valid_a = if cfg!(target_os = "windows") {
+            r"C:\alpha"
+        } else {
+            "/tmp/alpha"
+        };
+        let valid_dup = if cfg!(target_os = "windows") {
+            r"c:\ALPHA"
+        } else {
+            "/tmp/alpha"
+        };
+        let mut cfg = AppConfig {
+            color_theme: "  ../../Nord!!  ".to_string(),
+            treemap_max_tiles: 999,
+            recent_dirs: vec![
+                r"\\server\share\evil".to_string(),
+                r"\\.\PhysicalDrive0".to_string(),
+                "bad\0path".to_string(),
+                "   ".to_string(),
+                "C:\\valid\\dir:ads".to_string(),
+                valid_a.to_string(),
+                valid_dup.to_string(),
+            ],
+            window: WindowGeometry {
+                width: Some(10),
+                height: Some(99_999),
+                x: Some(-50_000),
+                y: Some(50_000),
+                maximized: false,
+            },
+            ..Default::default()
+        };
+        cfg.clamp();
+        assert_eq!(cfg.color_theme, "nord");
+        assert_eq!(cfg.treemap_max_tiles, MAX_TREEMAP_TILES);
+        assert_eq!(cfg.window.width, Some(480));
+        assert_eq!(cfg.window.height, Some(4320));
+        assert_eq!(cfg.window.x, Some(-16000));
+        assert_eq!(cfg.window.y, Some(16000));
+        assert_eq!(cfg.recent_dirs.len(), 1);
+    }
+
+    #[test]
+    fn test_record_recent_dir_dedups_and_caps() {
+        let mut cfg = AppConfig::default();
+        for i in 0..15 {
+            cfg.record_recent_dir(&format!("folder-{i}"));
+        }
+        assert_eq!(cfg.recent_dirs.len(), MAX_RECENT_DIRS);
+        assert_eq!(cfg.recent_dirs[0], "folder-14");
+        cfg.record_recent_dir("folder-10");
+        assert_eq!(cfg.recent_dirs[0], "folder-10");
+        assert_eq!(cfg.recent_dirs.len(), MAX_RECENT_DIRS);
+        cfg.record_recent_dir(r"\\evil\share");
+        assert_eq!(cfg.recent_dirs[0], "folder-10");
+    }
+}

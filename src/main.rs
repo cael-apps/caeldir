@@ -1,0 +1,932 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use cael_core::metrics::sample_memory_metrics;
+use cael_core::single_instance;
+use cael_core::themes::{list_themes, sanitize_theme_id};
+use cael_core::updater::check_for_updates;
+use cael_core::util::strip_bidi_controls;
+use cael_core::windows_assoc;
+use cael_shell::appearance::{apply_window_appearance, effective_theme_str, ThemeMode};
+use cael_shell::config_store::{load_from, DebouncedConfigWriter};
+use cael_shell::dialog::{AppDialogSpec, PendingDialogGuard};
+#[cfg(target_os = "windows")]
+use cael_shell::webview::build_webview2_browser_args;
+use cael_shell::webview::{
+    cleanup_stale_ephemeral_profiles, init_linux_webkit_env_pre_threads, prepare_web_context,
+    WebViewLaunchOptions,
+};
+use cael_shell::window::{
+    build_zero_flash_window, toggle_always_on_top, window_hwnd, ZeroFlashWindowOptions,
+};
+use cael_ui::get_asset;
+use caeldir::config::{AppConfig, MAX_TREEMAP_TILES, MIN_TREEMAP_TILES};
+use caeldir::html::{build_index_html, render_theme_style_payload};
+use caeldir::ipc::{
+    build_push_script, parse_ipc_request, AppEvent, IpcRequest, RecentItemMsg, ServerMessage,
+};
+use caeldir::scanner::{
+    scan_directory_with_progress, validate_scan_root, DirQuery, DirTree, SortColumn, SortDirection,
+};
+use caeldir::{APP_VERSION, META};
+use std::borrow::Cow;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use tao::event::{Event, StartCause, WindowEvent};
+use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
+use tao::window::Fullscreen;
+use wry::http::{header, Response, StatusCode};
+use wry::WebViewBuilder;
+
+const ICON_64_RGBA: &[u8] = include_bytes!("../assets/icon_64.rgba");
+const ICON_128_PNG: &[u8] = include_bytes!("../assets/icon-128.png");
+const APP_CSS: &str = include_str!("../assets/app.css");
+const APP_JS: &str = include_str!("../assets/app.js");
+
+struct CliArgs {
+    new_window: bool,
+    initial_folder: Option<PathBuf>,
+}
+
+enum PendingDialogKind {
+    ExternalLink(String),
+}
+
+fn print_help() {
+    println!(
+        "{} v{}\n{}\n\n\
+         USAGE:\n  {} [OPTIONS] [FOLDER]\n\n\
+         OPTIONS:\n\
+         \x20 -h, --help         Show this help message and exit\n\
+         \x20 -V, --version      Show version information and exit\n\
+         \x20 --new-window       Open a separate window instead of reusing an existing instance\n\
+         \x20 --register         Register desktop application entry\n\
+         \x20 --unregister       Remove desktop application entry",
+        META.display_name, APP_VERSION, META.description, META.slug
+    );
+}
+
+fn parse_cli_args() -> Option<CliArgs> {
+    let mut new_window = false;
+    let mut initial_folder: Option<PathBuf> = None;
+    for arg in std::env::args_os().skip(1) {
+        let s = arg.to_string_lossy();
+        match s.as_ref() {
+            "-h" | "--help" => {
+                print_help();
+                std::process::exit(0);
+            }
+            "-V" | "--version" => {
+                println!("{} {}", META.display_name, APP_VERSION);
+                std::process::exit(0);
+            }
+            "--register" => {
+                if let Err(e) = windows_assoc::register(&META) {
+                    eprintln!("Failed to register {}: {e}", META.display_name);
+                    std::process::exit(1);
+                }
+                println!("Registered {}.", META.display_name);
+                std::process::exit(0);
+            }
+            "--unregister" => {
+                if let Err(e) = windows_assoc::unregister(&META) {
+                    eprintln!("Failed to unregister {}: {e}", META.display_name);
+                    std::process::exit(1);
+                }
+                println!("Unregistered {}.", META.display_name);
+                std::process::exit(0);
+            }
+            "--new-window" => {
+                new_window = true;
+            }
+            other if other.starts_with('-') && initial_folder.is_none() => {
+                eprintln!("Unknown option: {other}\nRun with --help for usage.");
+                std::process::exit(2);
+            }
+            _ => {
+                if initial_folder.is_none() {
+                    initial_folder = Some(PathBuf::from(arg));
+                }
+            }
+        }
+    }
+    Some(CliArgs {
+        new_window,
+        initial_folder,
+    })
+}
+
+fn is_allowed_protocol_navigation(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    if cfg!(target_os = "windows") {
+        lower == "http://caeldir.localhost" || lower.starts_with("http://caeldir.localhost/")
+    } else {
+        lower == "caeldir://localhost" || lower.starts_with("caeldir://localhost/")
+    }
+}
+
+fn push_msg(webview: &wry::WebView, msg: &ServerMessage<'_>) {
+    let script = build_push_script(msg);
+    let _ = webview.evaluate_script(&script);
+}
+
+fn recent_items_msg(cfg: &AppConfig) -> Vec<RecentItemMsg> {
+    cfg.recent_dirs
+        .iter()
+        .map(|p| RecentItemMsg {
+            path: p.clone(),
+            display: strip_bidi_controls(p),
+        })
+        .collect()
+}
+
+fn theme_mode_str(mode: ThemeMode) -> &'static str {
+    match mode {
+        ThemeMode::System => "system",
+        ThemeMode::Light => "light",
+        ThemeMode::Dark => "dark",
+    }
+}
+
+fn build_http_response(
+    status: StatusCode,
+    mime: &str,
+    body: Vec<u8>,
+) -> Response<Cow<'static, [u8]>> {
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::CACHE_CONTROL, "no-store")
+        .header("X-Content-Type-Options", "nosniff")
+        .body(Cow::Owned(body))
+        .unwrap_or_else(|_| {
+            Response::builder()
+                .status(StatusCode::INTERNAL_SERVER_ERROR)
+                .body(Cow::Borrowed(&b"Internal error"[..]))
+                .expect("fallback response")
+        })
+}
+
+fn start_scan(
+    path: PathBuf,
+    scan_gen_counter: &Arc<AtomicU64>,
+    proxy: &EventLoopProxy<AppEvent>,
+    webview: &wry::WebView,
+    cfg: &mut AppConfig,
+    cfg_writer: &DebouncedConfigWriter<AppConfig>,
+    last_requested_root: &mut Option<PathBuf>,
+) {
+    let my_gen = scan_gen_counter.fetch_add(1, Ordering::AcqRel) + 1;
+    match validate_scan_root(&path) {
+        Ok(canon) => {
+            let root_str = canon.to_string_lossy().into_owned();
+            let root_display = strip_bidi_controls(&root_str);
+            *last_requested_root = Some(canon.clone());
+            cfg.record_recent_dir(&root_str);
+            let recents_copy = cfg.recent_dirs.clone();
+            cfg_writer.schedule(move |c| {
+                c.recent_dirs = recents_copy;
+            });
+            push_msg(
+                webview,
+                &ServerMessage::RecentUpdated {
+                    items: recent_items_msg(cfg),
+                },
+            );
+            push_msg(
+                webview,
+                &ServerMessage::ScanStarted {
+                    scan_gen: my_gen,
+                    root_display,
+                },
+            );
+
+            let gen_ref = Arc::clone(scan_gen_counter);
+            let p_progress = proxy.clone();
+            let p_done = proxy.clone();
+            let _ = std::thread::Builder::new()
+                .name(format!("caeldir-scan-driver-{my_gen}"))
+                .spawn(move || {
+                    let result =
+                        scan_directory_with_progress(&canon, gen_ref, my_gen, move |stats| {
+                            let _ = p_progress.send_event(AppEvent::ScanProgress {
+                                scan_gen: my_gen,
+                                stats,
+                            });
+                        });
+                    let _ = p_done.send_event(AppEvent::ScanComplete {
+                        scan_gen: my_gen,
+                        result: result.map(Box::new),
+                    });
+                });
+        }
+        Err(err) => {
+            push_msg(
+                webview,
+                &ServerMessage::ScanError {
+                    scan_gen: my_gen,
+                    headline: err.headline(),
+                    detail: err.detail(),
+                },
+            );
+        }
+    }
+}
+
+fn ensure_file_exists_with_comment(path: &Path, header: &str) {
+    if !path.exists() {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(path, header);
+    }
+}
+
+fn main() {
+    let Some(cli) = parse_cli_args() else {
+        return;
+    };
+
+    let cfg_path = META.config_toml_path();
+    let mut cfg: AppConfig = load_from(&cfg_path);
+
+    // Must run BEFORE spawning any background threads or initializing GTK/EventLoop on Linux.
+    init_linux_webkit_env_pre_threads(cfg.gpu_acceleration);
+
+    let pipe_name = single_instance::default_pipe_name(&META);
+    if !cli.new_window
+        && single_instance::try_forward_to_existing(&pipe_name, cli.initial_folder.as_deref())
+    {
+        return;
+    }
+
+    cleanup_stale_ephemeral_profiles(&META);
+
+    let event_loop = EventLoopBuilder::<AppEvent>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+
+    if !cli.new_window {
+        let ipc_proxy = proxy.clone();
+        single_instance::start_listener(&META, pipe_name, move |path| {
+            let _ = ipc_proxy.send_event(AppEvent::OpenExternalFolder(path));
+        });
+    }
+
+    let window = build_zero_flash_window(
+        &event_loop,
+        &ZeroFlashWindowOptions {
+            title: META.display_name,
+            default_size: (1160, 760),
+            geometry: &cfg.window,
+            always_on_top: cfg.always_on_top,
+            icon_rgba64: Some(ICON_64_RGBA),
+        },
+    )
+    .expect("create main window");
+
+    let hwnd = window_hwnd(&window);
+    let system_dark = windows_assoc::is_system_dark_mode();
+    let bg_rgb = apply_window_appearance(
+        hwnd,
+        &META,
+        cfg.theme_mode,
+        &cfg.color_theme,
+        system_dark,
+        cfg.match_titlebar_color,
+        cfg.mica_backdrop,
+    );
+
+    let launch_opts = WebViewLaunchOptions {
+        ephemeral: true,
+        gpu_acceleration: cfg.gpu_acceleration,
+        devtools: cfg!(debug_assertions),
+    };
+    let (mut web_context, mut ephemeral_guard) = prepare_web_context(&META, &launch_opts);
+
+    let initial_cfg_snapshot = cfg.clone();
+    let initial_folder_arg = cli.initial_folder.clone();
+    let is_registered_boot = windows_assoc::is_registered(&META);
+    let ipc_proxy = proxy.clone();
+
+    #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
+    let mut builder = WebViewBuilder::new_with_web_context(&mut web_context)
+        .with_background_color((bg_rgb.0, bg_rgb.1, bg_rgb.2, 255))
+        .with_devtools(launch_opts.devtools)
+        .with_custom_protocol(META.slug.to_string(), move |_id, request| {
+            let path = request.uri().path();
+            if let Some(asset) = get_asset(path) {
+                return build_http_response(StatusCode::OK, asset.mime, asset.bytes.to_vec());
+            }
+            match path {
+                "/" | "/index.html" => {
+                    let initial_disp = initial_folder_arg
+                        .as_deref()
+                        .map(|p| p.to_string_lossy().into_owned());
+                    let html = build_index_html(
+                        &initial_cfg_snapshot,
+                        windows_assoc::is_system_dark_mode(),
+                        initial_disp.as_deref(),
+                        is_registered_boot,
+                    );
+                    build_http_response(
+                        StatusCode::OK,
+                        "text/html; charset=utf-8",
+                        html.into_bytes(),
+                    )
+                }
+                "/app.css" => build_http_response(
+                    StatusCode::OK,
+                    "text/css; charset=utf-8",
+                    APP_CSS.as_bytes().to_vec(),
+                ),
+                "/app.js" => build_http_response(
+                    StatusCode::OK,
+                    "application/javascript; charset=utf-8",
+                    APP_JS.as_bytes().to_vec(),
+                ),
+                "/icon-128.png" => {
+                    build_http_response(StatusCode::OK, "image/png", ICON_128_PNG.to_vec())
+                }
+                _ => build_http_response(
+                    StatusCode::NOT_FOUND,
+                    "text/plain; charset=utf-8",
+                    b"Not found".to_vec(),
+                ),
+            }
+        })
+        .with_ipc_handler(move |req| {
+            let uri_str = req.uri().to_string();
+            if is_allowed_protocol_navigation(&uri_str) {
+                if let Some(parsed) = parse_ipc_request(req.body()) {
+                    let _ = ipc_proxy.send_event(AppEvent::Ipc(parsed));
+                }
+            }
+        })
+        .with_incognito(launch_opts.ephemeral)
+        .with_drag_drop_handler(|_| false)
+        .with_navigation_handler(|url| is_allowed_protocol_navigation(&url))
+        .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny);
+
+    #[cfg(target_os = "windows")]
+    {
+        use wry::WebViewBuilderExtWindows;
+        let browser_args = build_webview2_browser_args(cfg.gpu_acceleration);
+        builder = builder
+            .with_additional_browser_args(&browser_args)
+            .with_browser_accelerator_keys(false)
+            .with_default_context_menus(false)
+            .with_theme(cael_shell::appearance::to_wry_theme(cfg.theme_mode));
+    }
+
+    let start_url = if cfg!(target_os = "windows") {
+        "http://caeldir.localhost/"
+    } else {
+        "caeldir://localhost/"
+    };
+    let webview = builder
+        .with_url(start_url)
+        .build(&window)
+        .expect("build webview");
+
+    #[cfg(target_os = "windows")]
+    cael_shell::webview::tune_webview2_runtime(&webview);
+
+    let cfg_writer = DebouncedConfigWriter::<AppConfig>::new(cfg_path);
+    let scan_gen_counter = Arc::new(AtomicU64::new(0));
+    let mut active_tree: Option<Arc<DirTree>> = None;
+    let mut active_tree_gen: u64 = 0;
+    let mut last_requested_root: Option<PathBuf> = cli.initial_folder.clone();
+    let mut pending_dialogs = PendingDialogGuard::<PendingDialogKind>::new();
+    let mut nav_version: u64 = 1;
+    let mut webview_opt = Some(webview);
+    let mut web_context_opt = Some(web_context);
+    let mut window_shown = false;
+
+    event_loop.run(move |event, _, control_flow| {
+        *control_flow = ControlFlow::Wait;
+
+        match event {
+            Event::NewEvents(StartCause::Init) => {
+                if !window_shown {
+                    window.set_visible(true);
+                    window_shown = true;
+                }
+            }
+            Event::WindowEvent { event, .. } => match event {
+                WindowEvent::CloseRequested => {
+                    let is_max = window.is_maximized();
+                    let inner = window.inner_size().to_logical::<u32>(window.scale_factor());
+                    let pos = window.outer_position().ok();
+                    let mut geom = cfg.window.clone();
+                    geom.maximized = is_max;
+                    if !is_max {
+                        geom.width = Some(inner.width);
+                        geom.height = Some(inner.height);
+                        if let Some(p) = pos {
+                            geom.x = Some(p.x);
+                            geom.y = Some(p.y);
+                        }
+                    }
+                    geom.clamp();
+                    cfg_writer.schedule(move |c| {
+                        c.window = geom;
+                    });
+                    *control_flow = ControlFlow::Exit;
+                }
+                WindowEvent::ThemeChanged(_) => {
+                    let _ = proxy.send_event(AppEvent::SystemThemeChanged);
+                }
+                _ => {}
+            },
+            Event::UserEvent(app_event) => {
+                let Some(ref wv) = webview_opt else {
+                    return;
+                };
+                match app_event {
+                    AppEvent::SystemThemeChanged => {
+                        if cfg.theme_mode == ThemeMode::System {
+                            let sys_dark = windows_assoc::is_system_dark_mode();
+                            let _ = apply_window_appearance(
+                                hwnd,
+                                &META,
+                                cfg.theme_mode,
+                                &cfg.color_theme,
+                                sys_dark,
+                                cfg.match_titlebar_color,
+                                cfg.mica_backdrop,
+                            );
+                            let css = render_theme_style_payload(&cfg.color_theme);
+                            push_msg(
+                                wv,
+                                &ServerMessage::ThemeApplied {
+                                    effective_theme: effective_theme_str(cfg.theme_mode, sys_dark),
+                                    theme_mode: theme_mode_str(cfg.theme_mode),
+                                    color_theme: &cfg.color_theme,
+                                    boost_contrast: cfg.boost_contrast,
+                                    backdrop_blur: cfg.backdrop_blur,
+                                    css: &css,
+                                },
+                            );
+                        }
+                    }
+                    AppEvent::OpenExternalFolder(path_opt) => {
+                        window.set_minimized(false);
+                        window.set_focus();
+                        if let Some(p) = path_opt {
+                            nav_version = nav_version.wrapping_add(1);
+                            pending_dialogs.clear();
+                            start_scan(
+                                p,
+                                &scan_gen_counter,
+                                &proxy,
+                                wv,
+                                &mut cfg,
+                                &cfg_writer,
+                                &mut last_requested_root,
+                            );
+                        }
+                    }
+                    AppEvent::ScanProgress { scan_gen, stats } => {
+                        if scan_gen == scan_gen_counter.load(Ordering::Acquire) {
+                            push_msg(wv, &ServerMessage::ScanProgress { scan_gen, stats });
+                        }
+                    }
+                    AppEvent::ScanComplete { scan_gen, result } => {
+                        if scan_gen != scan_gen_counter.load(Ordering::Acquire) {
+                            return;
+                        }
+                        match result {
+                            Ok(boxed_tree) => {
+                                let tree = Arc::from(*boxed_tree);
+                                let listing = tree.query_dir(&DirQuery {
+                                    dir_id: 0,
+                                    sort_col: SortColumn::Size,
+                                    sort_dir: SortDirection::Desc,
+                                    show_hidden: cfg.show_hidden,
+                                    treemap_max_tiles: cfg.treemap_max_tiles,
+                                    ..Default::default()
+                                });
+                                let root_path = tree.root_path.to_string_lossy().into_owned();
+                                let root_display = tree.root_display.clone();
+                                let stats = tree.stats;
+                                active_tree_gen = scan_gen;
+                                window.set_title(&format!(
+                                    "{} — {}",
+                                    META.display_name, root_display
+                                ));
+                                push_msg(
+                                    wv,
+                                    &ServerMessage::ScanComplete {
+                                        scan_gen,
+                                        root_path,
+                                        root_display,
+                                        stats,
+                                        extensions: &tree.extensions,
+                                        listing,
+                                    },
+                                );
+                                active_tree = Some(tree);
+                            }
+                            Err(caeldir::scanner::ScanError::Cancelled) => {
+                                push_msg(wv, &ServerMessage::ScanCancelled { scan_gen });
+                            }
+                            Err(err) => {
+                                push_msg(
+                                    wv,
+                                    &ServerMessage::ScanError {
+                                        scan_gen,
+                                        headline: err.headline(),
+                                        detail: err.detail(),
+                                    },
+                                );
+                            }
+                        }
+                    }
+                    AppEvent::UpdateChecked(result) => {
+                        push_msg(wv, &ServerMessage::UpdateResult { result: &result });
+                    }
+                    AppEvent::Ipc(req) => match req {
+                        IpcRequest::Ready => {
+                            if let Some(folder) = cli.initial_folder.clone() {
+                                if active_tree.is_none() {
+                                    start_scan(
+                                        folder,
+                                        &scan_gen_counter,
+                                        &proxy,
+                                        wv,
+                                        &mut cfg,
+                                        &cfg_writer,
+                                        &mut last_requested_root,
+                                    );
+                                }
+                            }
+                        }
+                        IpcRequest::ChooseFolder => {
+                            if let Some(folder) = rfd::FileDialog::new()
+                                .set_title("Choose Folder to Analyze")
+                                .pick_folder()
+                            {
+                                nav_version = nav_version.wrapping_add(1);
+                                pending_dialogs.clear();
+                                start_scan(
+                                    folder,
+                                    &scan_gen_counter,
+                                    &proxy,
+                                    wv,
+                                    &mut cfg,
+                                    &cfg_writer,
+                                    &mut last_requested_root,
+                                );
+                            }
+                        }
+                        IpcRequest::OpenFolder { path } => {
+                            nav_version = nav_version.wrapping_add(1);
+                            pending_dialogs.clear();
+                            start_scan(
+                                PathBuf::from(path),
+                                &scan_gen_counter,
+                                &proxy,
+                                wv,
+                                &mut cfg,
+                                &cfg_writer,
+                                &mut last_requested_root,
+                            );
+                        }
+                        IpcRequest::Rescan => {
+                            if let Some(root) = last_requested_root.clone() {
+                                start_scan(
+                                    root,
+                                    &scan_gen_counter,
+                                    &proxy,
+                                    wv,
+                                    &mut cfg,
+                                    &cfg_writer,
+                                    &mut last_requested_root,
+                                );
+                            }
+                        }
+                        IpcRequest::CancelScan => {
+                            let cancelled_gen = scan_gen_counter.fetch_add(1, Ordering::AcqRel);
+                            push_msg(
+                                wv,
+                                &ServerMessage::ScanCancelled {
+                                    scan_gen: cancelled_gen,
+                                },
+                            );
+                        }
+                        IpcRequest::QueryDir {
+                            query_id,
+                            scan_gen,
+                            dir_id,
+                            sort_col,
+                            sort_dir,
+                            filter_text,
+                            filter_ext,
+                            min_size,
+                            offset,
+                            limit,
+                        } => {
+                            if scan_gen != active_tree_gen {
+                                return;
+                            }
+                            if let Some(ref tree) = active_tree {
+                                let listing = tree.query_dir(&DirQuery {
+                                    dir_id,
+                                    sort_col,
+                                    sort_dir,
+                                    filter_text,
+                                    filter_ext,
+                                    min_size,
+                                    show_hidden: cfg.show_hidden,
+                                    treemap_max_tiles: cfg.treemap_max_tiles,
+                                    offset,
+                                    limit,
+                                });
+                                push_msg(
+                                    wv,
+                                    &ServerMessage::DirListing {
+                                        query_id,
+                                        scan_gen,
+                                        listing,
+                                    },
+                                );
+                            }
+                        }
+                        IpcRequest::RevealItem { scan_gen, node_id } => {
+                            if scan_gen != active_tree_gen {
+                                return;
+                            }
+                            if let Some(ref tree) = active_tree {
+                                match tree.validate_reveal_target(node_id) {
+                                    Ok(canon) => {
+                                        if let Err(e) = windows_assoc::reveal_in_explorer(&canon) {
+                                            push_msg(
+                                                wv,
+                                                &ServerMessage::Dialog {
+                                                    spec: AppDialogSpec::notice(
+                                                        "warning",
+                                                        "Unable to Reveal Item",
+                                                        e,
+                                                        None,
+                                                    ),
+                                                },
+                                            );
+                                        }
+                                    }
+                                    Err(msg) => {
+                                        push_msg(
+                                            wv,
+                                            &ServerMessage::Dialog {
+                                                spec: AppDialogSpec::notice(
+                                                    "warning",
+                                                    "Reveal Blocked",
+                                                    msg,
+                                                    None,
+                                                ),
+                                            },
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        IpcRequest::CopyPath { scan_gen, node_id } => {
+                            if scan_gen != active_tree_gen {
+                                return;
+                            }
+                            if let Some(ref tree) = active_tree {
+                                if let Some(path) = tree.node_path(node_id) {
+                                    push_msg(
+                                        wv,
+                                        &ServerMessage::PathToCopy {
+                                            path: path.to_string_lossy().into_owned(),
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                        IpcRequest::SetPref { key, value } => {
+                            let mut reapply_theme = false;
+                            match key.as_str() {
+                                "theme_mode" => {
+                                    if let Some(s) = value.as_str() {
+                                        cfg.theme_mode = match s {
+                                            "light" => ThemeMode::Light,
+                                            "dark" => ThemeMode::Dark,
+                                            _ => ThemeMode::System,
+                                        };
+                                        reapply_theme = true;
+                                    }
+                                }
+                                "color_theme" => {
+                                    if let Some(s) = value.as_str() {
+                                        cfg.color_theme = sanitize_theme_id(s);
+                                        reapply_theme = true;
+                                    }
+                                }
+                                "boost_contrast" => {
+                                    if let Some(b) = value.as_bool() {
+                                        cfg.boost_contrast = b;
+                                        reapply_theme = true;
+                                    }
+                                }
+                                "backdrop_blur" => {
+                                    if let Some(b) = value.as_bool() {
+                                        cfg.backdrop_blur = b;
+                                        reapply_theme = true;
+                                    }
+                                }
+                                "match_titlebar_color" => {
+                                    if let Some(b) = value.as_bool() {
+                                        cfg.match_titlebar_color = b;
+                                        reapply_theme = true;
+                                    }
+                                }
+                                "mica_backdrop" => {
+                                    if let Some(b) = value.as_bool() {
+                                        cfg.mica_backdrop = b;
+                                        reapply_theme = true;
+                                    }
+                                }
+                                "gpu_acceleration" => {
+                                    if let Some(b) = value.as_bool() {
+                                        cfg.gpu_acceleration = b;
+                                    }
+                                }
+                                "show_ram_metrics" => {
+                                    if let Some(b) = value.as_bool() {
+                                        cfg.show_ram_metrics = b;
+                                    }
+                                }
+                                "always_on_top" => {
+                                    if let Some(b) = value.as_bool() {
+                                        cfg.always_on_top = b;
+                                        window.set_always_on_top(b);
+                                    }
+                                }
+                                "show_hidden" => {
+                                    if let Some(b) = value.as_bool() {
+                                        cfg.show_hidden = b;
+                                    }
+                                }
+                                "treemap_max_tiles" => {
+                                    if let Some(n) = value.as_u64() {
+                                        cfg.treemap_max_tiles = (n as usize)
+                                            .clamp(MIN_TREEMAP_TILES, MAX_TREEMAP_TILES);
+                                    }
+                                }
+                                _ => {}
+                            }
+                            let snapshot = cfg.clone();
+                            cfg_writer.schedule(move |c| {
+                                c.theme_mode = snapshot.theme_mode;
+                                c.color_theme = snapshot.color_theme;
+                                c.boost_contrast = snapshot.boost_contrast;
+                                c.backdrop_blur = snapshot.backdrop_blur;
+                                c.match_titlebar_color = snapshot.match_titlebar_color;
+                                c.mica_backdrop = snapshot.mica_backdrop;
+                                c.gpu_acceleration = snapshot.gpu_acceleration;
+                                c.show_ram_metrics = snapshot.show_ram_metrics;
+                                c.always_on_top = snapshot.always_on_top;
+                                c.show_hidden = snapshot.show_hidden;
+                                c.treemap_max_tiles = snapshot.treemap_max_tiles;
+                            });
+                            if reapply_theme {
+                                let sys_dark = windows_assoc::is_system_dark_mode();
+                                let _ = apply_window_appearance(
+                                    hwnd,
+                                    &META,
+                                    cfg.theme_mode,
+                                    &cfg.color_theme,
+                                    sys_dark,
+                                    cfg.match_titlebar_color,
+                                    cfg.mica_backdrop,
+                                );
+                                let css = render_theme_style_payload(&cfg.color_theme);
+                                push_msg(
+                                    wv,
+                                    &ServerMessage::ThemeApplied {
+                                        effective_theme: effective_theme_str(
+                                            cfg.theme_mode,
+                                            sys_dark,
+                                        ),
+                                        theme_mode: theme_mode_str(cfg.theme_mode),
+                                        color_theme: &cfg.color_theme,
+                                        boost_contrast: cfg.boost_contrast,
+                                        backdrop_blur: cfg.backdrop_blur,
+                                        css: &css,
+                                    },
+                                );
+                            }
+                            push_msg(wv, &ServerMessage::ConfigUpdated { config: &cfg });
+                        }
+                        IpcRequest::OpenThemesDir => {
+                            let dir = META.themes_dir();
+                            let _ = std::fs::create_dir_all(&dir);
+                            let _ = windows_assoc::open_folder(&dir);
+                        }
+                        IpcRequest::OpenCustomCss => {
+                            let path = META.custom_css_path();
+                            ensure_file_exists_with_comment(
+                                &path,
+                                "/* CaelDir custom CSS overrides */\n",
+                            );
+                            let _ = windows_assoc::reveal_in_explorer(&path);
+                        }
+                        IpcRequest::ReloadThemes => {
+                            cael_core::themes::invalidate_themes_cache();
+                            let css = render_theme_style_payload(&cfg.color_theme);
+                            push_msg(
+                                wv,
+                                &ServerMessage::ThemesReloaded {
+                                    themes: list_themes(&META),
+                                    css: &css,
+                                },
+                            );
+                            push_msg(
+                                wv,
+                                &ServerMessage::Toast {
+                                    message: "Themes reloaded.".to_string(),
+                                },
+                            );
+                        }
+                        IpcRequest::ToggleAlwaysOnTop => {
+                            let mut cur = cfg.always_on_top;
+                            let next = toggle_always_on_top(&window, &mut cur);
+                            cfg.always_on_top = next;
+                            cfg_writer.schedule(move |c| {
+                                c.always_on_top = next;
+                            });
+                            push_msg(wv, &ServerMessage::ConfigUpdated { config: &cfg });
+                        }
+                        IpcRequest::ToggleFullscreen => {
+                            if window.fullscreen().is_some() {
+                                window.set_fullscreen(None);
+                            } else {
+                                window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+                            }
+                        }
+                        IpcRequest::CheckUpdates => {
+                            let p = proxy.clone();
+                            let _ = std::thread::Builder::new()
+                                .name("caeldir-updater".to_string())
+                                .spawn(move || {
+                                    let res = check_for_updates(&META, APP_VERSION);
+                                    let _ = p.send_event(AppEvent::UpdateChecked(res));
+                                });
+                        }
+                        IpcRequest::OpenExternal { url } => {
+                            let trimmed = url.trim().to_string();
+                            let lower = trimmed.to_ascii_lowercase();
+                            if !(lower.starts_with("http://")
+                                || lower.starts_with("https://")
+                                || lower.starts_with("mailto:"))
+                            {
+                                return;
+                            }
+                            let id = pending_dialogs.alloc_id();
+                            let spec = AppDialogSpec::confirm_external_link(id, &trimmed);
+                            pending_dialogs.set(
+                                id,
+                                nav_version,
+                                0,
+                                PendingDialogKind::ExternalLink(trimmed),
+                            );
+                            push_msg(wv, &ServerMessage::Dialog { spec });
+                        }
+                        IpcRequest::DialogResponse { id, choice } => {
+                            if let Some(PendingDialogKind::ExternalLink(url)) =
+                                pending_dialogs.take_matching(id, nav_version, 0, |_| true)
+                            {
+                                if choice == "open" {
+                                    let _ = windows_assoc::open_external_url(&url);
+                                }
+                            }
+                        }
+                        IpcRequest::RequestRamMetrics => {
+                            if cfg.show_ram_metrics {
+                                let metrics = sample_memory_metrics();
+                                push_msg(wv, &ServerMessage::RamMetrics { metrics });
+                            }
+                        }
+                        IpcRequest::ClearRecent => {
+                            cfg.recent_dirs.clear();
+                            cfg_writer.schedule(|c| {
+                                c.recent_dirs.clear();
+                            });
+                            push_msg(wv, &ServerMessage::RecentUpdated { items: Vec::new() });
+                        }
+                    },
+                }
+            }
+            Event::LoopDestroyed => {
+                // Flush pending config saves first, then drop WebView & WebContext before
+                // removing the per-process ephemeral WebView2 profile directory.
+                cfg_writer.flush();
+                drop(webview_opt.take());
+                drop(web_context_opt.take());
+                ephemeral_guard.cleanup_now();
+            }
+            _ => {}
+        }
+    });
+}

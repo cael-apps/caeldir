@@ -2,24 +2,39 @@
 
 **A fast, single-binary offline disk usage & directory tree analyzer for Windows and Linux written in Rust.**
 
-> **Status:** Wave 0 repository preparation — baseline hygiene, icon assets, CI workflows, and synthetic test fixture generators are in place; application crate implementation arrives in Wave 1.
-
 Inspect folder sizes, deeply nested directory trees, and disk usage distributions locally with zero Electron or Node.js runtime overhead.
 
 ## Highlights
 
 - **Single Portable Binary:** Pure Rust backend (`cael-core`, `cael-shell`, `cael-ui` via `tao`/`wry`) using WebView2 on Windows and WebKitGTK 4.1 on Linux, with zero Node.js or Electron overhead.
 - **100% Offline & Zero Telemetry:** No analytics, crash reporters, or automatic/startup network requests.
-- **Safe Tree Traversal:** Designed for large, deeply nested directories, junctions, symlink loops, and hostile filenames without infinite recursion or accidental traversal across reparse boundaries.
-- **Calm, Accessible Desktop UI:** Light, Dark, and OS-synced themes across 12 built-in WCAG 2.1 AA palettes, keyboard-first navigation, and full Forced Colors support.
+- **Safe Tree Traversal:** Parallel confined scanner with strict `symlink_metadata` + Windows reparse-tag boundary enforcement so symlink loops (`a -> b -> a`), directory junctions, and root-escape links (`escape -> ../..`) are recorded as skipped links and never traversed.
+- **Interactive Visualization & Breakdown:** Normalized squarified treemap synchronized with a sortable directory table, breadcrumb navigation, extension breakdown sidebar, and filter bar (name, extension, minimum size).
+- **Calm, Accessible Desktop UI:** Light, Dark, and OS-synced themes across 12 built-in WCAG 2.1 AA palettes, keyboard-first navigation, Boost UI Contrast, and full Forced Colors support.
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+|---|---|
+| `Ctrl+O` | Choose Folder… |
+| `Ctrl+R` / `F5` | Rescan active folder |
+| `Ctrl+F` | Toggle and focus Filter bar |
+| `Backspace` / `Alt+Up` | Go to parent folder |
+| `Ctrl+K` | Command Palette (`>` commands, `@` themes, `#` extensions) |
+| `Ctrl+,` | Preferences |
+| `Ctrl+Shift+T` | Cycle color theme |
+| `Ctrl+Shift+P` | Toggle Always on Top |
+| `F11` | Toggle Fullscreen |
+| `F6` / `Shift+F6` | Cycle focus across panes |
+| `Shift+F10` / `ContextMenu` | Open item context menu (Open, Copy Path, Reveal) |
 
 ## Security Model
 
 Scanning arbitrary directories and downloaded archives treats filesystem metadata and names as untrusted input:
 
 1. **UNC & Device Path Blocking:** UNC network shares (`\\server\share\...`, `//server/share/...`), raw device paths (`\\?\GLOBALROOT\...`, `\\.\...`), and NTFS Alternate Data Stream colons are blocked before filesystem canonicalization.
-2. **Symlink & Reparse Boundary Confinement:** Directory walks detect and avoid following symlinks, NTFS junctions, and untrusted reparse points so symlink loops (`a -> b -> a`) and root-escape links (`escape -> ../..`) cannot cause infinite traversal or unintended reads outside the target root.
-3. **BiDi & Output Escaping:** Filenames and diagnostic details strip Unicode bidirectional (BiDi) control characters and escape HTML/JS/CSS outputs before rendering.
+2. **Symlink & Reparse Boundary Confinement:** Directory walks detect and avoid following symlinks, NTFS junctions, and untrusted reparse points so symlink loops and root-escape links cannot cause infinite traversal or unintended reads outside the target root. **Reveal in File Manager** re-validates containment inside the scanned canonical root and blocks skipped links.
+3. **BiDi & Output Escaping:** Filenames and diagnostic details strip Unicode bidirectional (BiDi) control characters for display and render via `textContent` / escaped outputs.
 4. **Strict CSP with Per-Render Nonce:** Every WebView render uses a fresh 128-bit cryptographic nonce (`default-src 'none'; script-src 'nonce-...'`).
 5. **Owner-Only Single-Instance IPC:** Windows named pipes enforce `PIPE_REJECT_REMOTE_CLIENTS` and current-user SID checks; Linux Unix domain sockets live under `$XDG_RUNTIME_DIR` with `0600` permissions.
 
@@ -45,6 +60,13 @@ Packages (`.deb`, `.rpm`) and portable `.tar.gz` archives for `x64` and `arm64`:
 caeldir /path/to/folder
 ```
 
+### CLI Options
+
+- `-h`, `--help` — Print help and exit
+- `-V`, `--version` — Print version and exit
+- `--new-window` — Open a separate window instead of forwarding to an existing instance
+- `--register` / `--unregister` — Register or remove the desktop application entry
+
 ### Data Locations
 
 - Settings & recent paths: `%APPDATA%\Cael\CaelDir\config.toml` (Windows) / `~/.config/cael/caeldir/config.toml` (Linux)
@@ -60,15 +82,7 @@ caeldir /path/to/folder
 ```powershell
 Set-Location C:\path\to\caeldir
 powershell -ExecutionPolicy Bypass -File scripts\setup-local.ps1
-powershell -ExecutionPolicy Bypass -File scripts\build-icon-source.ps1
-powershell -ExecutionPolicy Bypass -File scripts\generate-icon.ps1 -EmitLinuxPng
 powershell -ExecutionPolicy Bypass -File scripts\generate-fixtures.ps1
-```
-
-Once application sources are added (`Cargo.toml`):
-
-```powershell
-Set-Location C:\path\to\caeldir
 cargo test
 cargo build --release
 ```
