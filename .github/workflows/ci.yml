@@ -190,6 +190,11 @@ jobs:
         if: steps.cargo_check.outputs.has_cargo == 'true'
         run: cargo clippy --all-targets -- -D warnings
 
+      - name: Generate synthetic test fixtures
+        if: steps.cargo_check.outputs.has_cargo == 'true'
+        shell: pwsh
+        run: ./scripts/generate-fixtures.ps1
+
       - name: Test
         if: steps.cargo_check.outputs.has_cargo == 'true'
         run: cargo test

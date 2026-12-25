@@ -7,7 +7,7 @@ $ErrorActionPreference = "Stop"
 
 $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
 if ([string]::IsNullOrWhiteSpace($OutDir)) {
-    $OutDir = Join-Path $repoRoot "fixtures\generated"
+    $OutDir = [System.IO.Path]::Combine($repoRoot, "fixtures", "generated")
 }
 $targetRoot = [System.IO.Path]::GetFullPath($OutDir)
 
@@ -50,7 +50,11 @@ function Remove-ReparsePointsAndDirectory {
             $attr = [System.IO.File]::GetAttributes($sub)
             if (($attr -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
                 # Unlink junction / directory symlink directly without descending into target
-                [System.IO.Directory]::Delete($sub, $false)
+                try {
+                    [System.IO.Directory]::Delete($sub, $false)
+                } catch {
+                    [System.IO.File]::Delete($sub)
+                }
             } else {
                 $stack.Push($sub)
             }
@@ -156,52 +160,82 @@ $manifestLines.Add("# CaelDir synthetic symlink-tree manifest (generated determi
 $manifestLines.Add("real-a/: real directory")
 $manifestLines.Add("real-b/: real directory")
 
+$isWindowsOs = ([System.IO.Path]::DirectorySeparatorChar -eq '\')
 $siblingLink = Join-Path $symlinkRoot "link-to-a"
-$outSibling = cmd /c mklink /J "`"$siblingLink`"" "`"$realA`"" 2>&1
-if ($LASTEXITCODE -ne 0) {
-    throw "Failed to create sibling junction link-to-a: $outSibling"
-}
-$manifestLines.Add("link-to-a/: directory junction -> real-a")
-
 $escapeLink = Join-Path $symlinkRoot "escape"
-Push-Location $symlinkRoot
-try {
-    $outEscape = cmd /c mklink /J escape "..\.." 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        throw "Failed to create root-escape junction escape -> ..\..: $outEscape"
-    }
-} finally {
-    Pop-Location
-}
-$manifestLines.Add("escape/: directory junction -> ..\.. (root escape outside symlink-tree)")
-
 $loopDir = Join-Path $symlinkRoot "loop"
 [System.IO.Directory]::CreateDirectory($loopDir) | Out-Null
 $loopStatus = "skipped_unprivileged"
-Push-Location $loopDir
-$prevEap = $ErrorActionPreference
-try {
-    $ErrorActionPreference = "Continue"
-    $null = cmd /c "mklink /D a b >nul 2>&1"
-    $rcA = $LASTEXITCODE
-    $null = cmd /c "mklink /D b a >nul 2>&1"
-    $rcB = $LASTEXITCODE
-    if ($rcA -eq 0 -and $rcB -eq 0) {
-        $loopStatus = "created"
-        $manifestLines.Add("loop/a/: directory symlink -> b")
-        $manifestLines.Add("loop/b/: directory symlink -> a")
-    } else {
-        foreach ($cand in @((Join-Path $loopDir "a"), (Join-Path $loopDir "b"))) {
-            if ([System.IO.Directory]::Exists($cand)) {
-                [System.IO.Directory]::Delete($cand, $false)
-            }
-        }
-        Write-Host "INFO: SymbolicLink privilege unavailable; skipping directory symlink loop a -> b -> a."
-        $manifestLines.Add("loop/: symlink loop a -> b -> a skipped (SymbolicLink privilege unavailable)")
+
+if ($isWindowsOs) {
+    $outSibling = cmd /c mklink /J "`"$siblingLink`"" "`"$realA`"" 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to create sibling junction link-to-a: $outSibling"
     }
-} finally {
-    $ErrorActionPreference = $prevEap
-    Pop-Location
+    $manifestLines.Add("link-to-a/: directory junction -> real-a")
+
+    Push-Location $symlinkRoot
+    try {
+        $outEscape = cmd /c mklink /J escape "..\.." 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            throw "Failed to create root-escape junction escape -> ..\..: $outEscape"
+        }
+    } finally {
+        Pop-Location
+    }
+    $manifestLines.Add("escape/: directory junction -> ..\.. (root escape outside symlink-tree)")
+
+    Push-Location $loopDir
+    $prevEap = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        $null = cmd /c "mklink /D a b >nul 2>&1"
+        $rcA = $LASTEXITCODE
+        $null = cmd /c "mklink /D b a >nul 2>&1"
+        $rcB = $LASTEXITCODE
+        if ($rcA -eq 0 -and $rcB -eq 0) {
+            $loopStatus = "created"
+            $manifestLines.Add("loop/a/: directory symlink -> b")
+            $manifestLines.Add("loop/b/: directory symlink -> a")
+        } else {
+            foreach ($cand in @((Join-Path $loopDir "a"), (Join-Path $loopDir "b"))) {
+                if ([System.IO.Directory]::Exists($cand)) {
+                    [System.IO.Directory]::Delete($cand, $false)
+                }
+            }
+            Write-Host "INFO: SymbolicLink privilege unavailable; skipping directory symlink loop a -> b -> a."
+            $manifestLines.Add("loop/: symlink loop a -> b -> a skipped (SymbolicLink privilege unavailable)")
+        }
+    } finally {
+        $ErrorActionPreference = $prevEap
+        Pop-Location
+    }
+} else {
+    & ln -s "real-a" $siblingLink
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to create sibling symlink link-to-a"
+    }
+    $manifestLines.Add("link-to-a/: symlink -> real-a")
+
+    & ln -s "../.." $escapeLink
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to create root-escape symlink escape -> ../.."
+    }
+    $manifestLines.Add("escape/: symlink -> ../.. (root escape outside symlink-tree)")
+
+    $loopA = Join-Path $loopDir "a"
+    $loopB = Join-Path $loopDir "b"
+    & ln -s "b" $loopA
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to create loop symlink a -> b"
+    }
+    & ln -s "a" $loopB
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to create loop symlink b -> a"
+    }
+    $loopStatus = "created"
+    $manifestLines.Add("loop/a/: symlink -> b")
+    $manifestLines.Add("loop/b/: symlink -> a")
 }
 $manifestLines.Add("symlink_loop_status=$loopStatus")
 [System.IO.File]::WriteAllLines((Join-Path $symlinkRoot "manifest.txt"), $manifestLines, [System.Text.UTF8Encoding]::new($false))
@@ -218,7 +252,7 @@ $dotSub = Join-Path $hostileRoot "..hidden-dir"
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 $hostileTextFiles = @(
     "space file.txt",
-    "dir with spaces\nested file.dat",
+    ([System.IO.Path]::Combine("dir with spaces", "nested file.dat")),
     "hash#file.txt",
     "#leading-hash.txt",
     "percent%20file.txt",
@@ -226,7 +260,7 @@ $hostileTextFiles = @(
     "user@host.txt",
     "@at-prefix.txt",
     "..dotdot-prefix.txt",
-    "..hidden-dir\inside.txt",
+    ([System.IO.Path]::Combine("..hidden-dir", "inside.txt")),
     "Makefile",
     "README",
     "noext"
