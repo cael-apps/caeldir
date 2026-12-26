@@ -940,13 +940,27 @@ fn main() {
                             }
                         }
                         IpcRequest::CheckUpdates => {
-                            let p = proxy.clone();
-                            let _ = std::thread::Builder::new()
-                                .name("caeldir-updater".to_string())
-                                .spawn(move || {
-                                    let res = check_for_updates(&META, APP_VERSION);
-                                    let _ = p.send_event(AppEvent::UpdateChecked(res));
-                                });
+                            use std::sync::atomic::{AtomicBool, Ordering};
+                            static UPDATE_CHECK_INFLIGHT: AtomicBool = AtomicBool::new(false);
+                            struct Guard;
+                            impl Drop for Guard {
+                                fn drop(&mut self) {
+                                    UPDATE_CHECK_INFLIGHT.store(false, Ordering::Release);
+                                }
+                            }
+                            if !UPDATE_CHECK_INFLIGHT.swap(true, Ordering::AcqRel) {
+                                let p = proxy.clone();
+                                let spawned = std::thread::Builder::new()
+                                    .name("caeldir-updater".to_string())
+                                    .spawn(move || {
+                                        let _guard = Guard;
+                                        let res = check_for_updates(&META, APP_VERSION);
+                                        let _ = p.send_event(AppEvent::UpdateChecked(res));
+                                    });
+                                if spawned.is_err() {
+                                    UPDATE_CHECK_INFLIGHT.store(false, Ordering::Release);
+                                }
+                            }
                         }
                         IpcRequest::OpenExternal { url } => {
                             let trimmed = url.trim().to_string();
