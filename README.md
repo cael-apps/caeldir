@@ -1,6 +1,6 @@
 # CaelDIR
 
-**A fast, single-binary offline disk usage & directory tree analyzer for Windows and Linux written in Rust.**
+**A fast, single-binary offline disk usage analyzer with interactive treemap, expandable folder tree, and extension breakdown for Windows and Linux written in Rust.**
 
 Inspect folder sizes, deeply nested directory trees, and disk usage distributions locally with zero Electron or Node.js runtime overhead.
 

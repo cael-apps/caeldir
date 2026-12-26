@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=CaelDIR
+GenericName=Disk Usage Analyzer
+Comment=Fast, offline disk usage analyzer with interactive treemap, expandable folder tree, and extension breakdown
+Exec=/usr/bin/caeldir %f
+Icon=caeldir
+Terminal=false
+Categories=Utility;Filesystem;
+StartupNotify=true

@@ -30,3 +30,35 @@ opt-level = "s"
 lto = "thin"
 codegen-units = 1
 strip = true
+
+[package.metadata.deb]
+maintainer = "vrabant <3385399+vrabant@users.noreply.github.com>"
+copyright = "2026, CaelDIR Contributors"
+license-file = ["LICENSE", "0"]
+extended-description = "Fast, offline disk usage analyzer with interactive treemap, expandable folder tree, and extension breakdown."
+depends = "$auto, fontconfig, xdg-utils"
+section = "utils"
+priority = "optional"
+assets = [
+    ["target/release/caeldir", "usr/bin/caeldir", "755"],
+    ["packaging/linux/caeldir.desktop", "usr/share/applications/caeldir.desktop", "644"],
+    ["assets/icon-512.png", "usr/share/icons/hicolor/512x512/apps/caeldir.png", "644"],
+    ["README.md", "usr/share/doc/caeldir/README.md", "644"],
+]
+
+[package.metadata.generate-rpm]
+auto-req = "no"
+assets = [
+    { source = "target/release/caeldir", dest = "/usr/bin/caeldir", mode = "755" },
+    { source = "packaging/linux/caeldir.desktop", dest = "/usr/share/applications/caeldir.desktop", mode = "644" },
+    { source = "assets/icon-512.png", dest = "/usr/share/icons/hicolor/512x512/apps/caeldir.png", mode = "644" },
+    { source = "LICENSE", dest = "/usr/share/doc/caeldir/LICENSE", mode = "644", doc = true },
+    { source = "README.md", dest = "/usr/share/doc/caeldir/README.md", mode = "644", doc = true },
+]
+
+[package.metadata.generate-rpm.requires]
+"libgtk-3.so.0()(64bit)" = "*"
+"libwebkit2gtk-4.1.so.0()(64bit)" = "*"
+"libsoup-3.0.so.0()(64bit)" = "*"
+fontconfig = "*"
+xdg-utils = "*"
