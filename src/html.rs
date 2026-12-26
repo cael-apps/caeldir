@@ -83,7 +83,7 @@ pub fn build_index_html(
     let overlays = render_shared_overlays_html();
 
     let repo_url = META.repo_url();
-    let license_url = format!("{repo_url}/blob/main/LICENSE");
+    let license_url = "https://opensource.org/license/mit".to_string();
     let recent_display = cfg
         .recent_dirs
         .iter()

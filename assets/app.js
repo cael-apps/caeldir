@@ -1379,8 +1379,9 @@
     UI.openAboutModal({
       name: boot.app_name || "CaelDIR",
       version: boot.version || "0.1.0",
-      description: boot.description || "Offline read-only disk usage & directory tree analyzer.",
-      credits: "Licensed under MIT. Zero telemetry; offline by default.",
+      description:
+        boot.description ||
+        "Fast, offline disk usage analyzer with interactive treemap, expandable folder tree, and extension breakdown.",
       repoUrl: boot.repo_url,
       licenseUrl: boot.license_url,
       iconUrl: "/icon-128.png",
