@@ -1004,17 +1004,17 @@
 
     const frag = document.createDocumentFragment();
     listing.rows.forEach((row) => {
-      const tr = document.createElement("tr");
-      tr.setAttribute("data-node-id", String(row.id));
+      const rowEl = document.createElement("tr");
+      rowEl.setAttribute("data-node-id", String(row.id));
       if (row.parent_id !== null && row.parent_id !== undefined) {
-        tr.setAttribute("data-parent-id", String(row.parent_id));
+        rowEl.setAttribute("data-parent-id", String(row.parent_id));
       }
-      tr.setAttribute("data-depth", String(row.depth || 0));
-      tr.setAttribute("aria-level", String((row.depth || 0) + 1));
-      tr.setAttribute("tabindex", "0");
-      tr.setAttribute("aria-selected", state.selectedNodeId === row.id ? "true" : "false");
-      if (state.selectedNodeId === row.id) tr.classList.add("is-selected");
-      if (row.kind === "skipped_link") tr.classList.add("row-skipped");
+      rowEl.setAttribute("data-depth", String(row.depth || 0));
+      rowEl.setAttribute("aria-level", String((row.depth || 0) + 1));
+      rowEl.setAttribute("tabindex", "0");
+      rowEl.setAttribute("aria-selected", state.selectedNodeId === row.id ? "true" : "false");
+      if (state.selectedNodeId === row.id) rowEl.classList.add("is-selected");
+      if (row.kind === "skipped_link") rowEl.classList.add("row-skipped");
 
       const tdName = document.createElement("td");
       tdName.title = row.name;
@@ -1078,10 +1078,10 @@
         nameInner.appendChild(badge);
       }
       tdName.appendChild(nameInner);
-      tr.appendChild(tdName);
+      rowEl.appendChild(tdName);
 
       const tdSize = el("td", "td-num", row.kind === "skipped_link" ? "—" : formatBytes(row.size));
-      tr.appendChild(tdSize);
+      rowEl.appendChild(tdSize);
 
       const tdPct = document.createElement("td");
       if (row.kind === "skipped_link") {
@@ -1097,7 +1097,7 @@
         pctCell.appendChild(el("span", "pct-label", formatPercent(row.percent)));
         tdPct.appendChild(pctCell);
       }
-      tr.appendChild(tdPct);
+      rowEl.appendChild(tdPct);
 
       const tdFiles = el(
         "td",
@@ -1108,21 +1108,21 @@
             ? formatInt(1)
             : "—",
       );
-      tr.appendChild(tdFiles);
+      rowEl.appendChild(tdFiles);
 
       const tdType = el("td", "", row.type_label);
       tdType.title = row.type_label;
-      tr.appendChild(tdType);
+      rowEl.appendChild(tdType);
 
-      tr.addEventListener("pointerenter", () => {
+      rowEl.addEventListener("pointerenter", () => {
         if (!state.isScrolling) syncHoverHighlight(row.id);
       });
-      tr.addEventListener("pointerleave", () => syncHoverHighlight(null));
-      tr.addEventListener("click", () => selectNode(row.id));
-      tr.addEventListener("dblclick", () => {
+      rowEl.addEventListener("pointerleave", () => syncHoverHighlight(null));
+      rowEl.addEventListener("click", () => selectNode(row.id));
+      rowEl.addEventListener("dblclick", () => {
         if (row.kind === "dir") navigateToDir(row.id);
       });
-      tr.addEventListener("contextmenu", (e) => {
+      rowEl.addEventListener("contextmenu", (e) => {
         e.preventDefault();
         selectNode(row.id);
         showItemContextMenu(
@@ -1133,7 +1133,7 @@
           row.kind === "skipped_link",
         );
       });
-      tr.addEventListener("keydown", (e) => {
+      rowEl.addEventListener("keydown", (e) => {
         if (e.target instanceof Element && e.target.closest(".tree-disclosure")) {
           return;
         }
@@ -1146,7 +1146,7 @@
             if (!row.is_expanded) {
               toggleExpand(row.id, true);
             } else {
-              const next = tr.nextElementSibling;
+              const next = rowEl.nextElementSibling;
               if (next instanceof HTMLElement) {
                 next.focus();
                 const nid = Number(next.getAttribute("data-node-id"));
@@ -1180,7 +1180,7 @@
           selectNode(row.id);
         } else if (e.key === "ArrowDown") {
           e.preventDefault();
-          const next = tr.nextElementSibling;
+          const next = rowEl.nextElementSibling;
           if (next instanceof HTMLElement) {
             next.focus();
             const nid = Number(next.getAttribute("data-node-id"));
@@ -1188,7 +1188,7 @@
           }
         } else if (e.key === "ArrowUp") {
           e.preventDefault();
-          const prev = tr.previousElementSibling;
+          const prev = rowEl.previousElementSibling;
           if (prev instanceof HTMLElement) {
             prev.focus();
             const nid = Number(prev.getAttribute("data-node-id"));
@@ -1197,7 +1197,7 @@
         }
       });
 
-      frag.appendChild(tr);
+      frag.appendChild(rowEl);
     });
     tbody.appendChild(frag);
 
@@ -1975,13 +1975,8 @@
       case "i18n_updated": {
         if (!msg.i18n || typeof msg.i18n !== "object") break;
         boot.i18n = msg.i18n;
-        document.documentElement.lang = msg.i18n.active_locale || "en-US";
-        document.documentElement.dir = msg.i18n.dir === "rtl" ? "rtl" : "ltr";
         if (I18n && typeof I18n.init === "function") {
           I18n.init(msg.i18n);
-        }
-        if (I18n && typeof I18n.applyDom === "function") {
-          I18n.applyDom(document);
         }
         applyDynamicDomI18n();
         renderFilterMinSizeOptions();
