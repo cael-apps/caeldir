@@ -5,7 +5,10 @@ use cael_core::fonts::{list_system_fonts, sanitize_font_pref, UserFontStore};
 use cael_core::i18n::{sanitize_config_language, write_exported_locale_atomic, Localizer};
 use cael_core::metrics::sample_memory_metrics;
 use cael_core::single_instance;
-use cael_core::themes::{list_themes, sanitize_theme_id};
+use cael_core::themes::{
+    build_export_theme_css, invalidate_themes_cache, load_themes, sanitize_theme_id,
+    write_exported_theme_atomic,
+};
 use cael_core::updater::check_for_updates;
 use cael_core::util::{
     has_ntfs_ads_colon, has_relative_symlink_component, is_symlink_or_reparse_path,
@@ -1029,8 +1032,22 @@ fn main() {
                         }
                         IpcRequest::OpenThemesDir => {
                             let dir = META.themes_dir();
-                            let _ = std::fs::create_dir_all(&dir);
-                            let _ = windows_assoc::open_folder(&dir);
+                            let open_res = ensure_safe_dir(&dir)
+                                .and_then(|()| windows_assoc::open_folder(&dir));
+                            if let Err(err) = open_res {
+                                push_msg(
+                                    wv,
+                                    &ServerMessage::Dialog {
+                                        spec: AppDialogSpec::notice_i18n(
+                                            &localizer,
+                                            "warning",
+                                            localizer.t("common.dialog.notice_title"),
+                                            err,
+                                            None,
+                                        ),
+                                    },
+                                );
+                            }
                         }
                         IpcRequest::OpenCustomCss => {
                             let path = META.custom_css_path();
@@ -1041,23 +1058,68 @@ fn main() {
                             let _ = windows_assoc::reveal_in_explorer(&path);
                         }
                         IpcRequest::ReloadThemes => {
-                            cael_core::themes::invalidate_themes_cache();
+                            invalidate_themes_cache();
+                            let catalog = load_themes(&META);
                             let css = render_theme_style_payload(&cfg.color_theme);
                             push_msg(
                                 wv,
                                 &ServerMessage::ThemesReloaded {
-                                    themes: list_themes(&META),
+                                    themes: catalog.themes,
+                                    theme_warnings: catalog.warnings,
                                     css: &css,
                                 },
                             );
                             push_msg(
                                 wv,
                                 &ServerMessage::Toast {
-                                    message: localizer
-                                        .t("caeldir.toast.themes_reloaded")
-                                        .to_string(),
+                                    message: localizer.t("common.prefs.theme.reloaded").to_string(),
                                 },
                             );
+                        }
+                        IpcRequest::ExportTheme => {
+                            let (suggested, css) = build_export_theme_css(&META, &cfg.color_theme);
+                            let dir = META.themes_dir();
+                            let mut dialog = rfd::FileDialog::new()
+                                .add_filter("CSS", &["css"])
+                                .set_file_name(&suggested);
+                            if ensure_safe_dir(&dir).is_ok() {
+                                dialog = dialog.set_directory(&dir);
+                            }
+                            if let Some(target) = dialog.save_file() {
+                                match write_exported_theme_atomic(&target, &css) {
+                                    Ok(()) => {
+                                        let fname = target
+                                            .to_string_lossy()
+                                            .rsplit(['/', '\\'])
+                                            .next()
+                                            .map(strip_bidi_controls)
+                                            .unwrap_or_else(|| suggested.clone());
+                                        push_msg(
+                                            wv,
+                                            &ServerMessage::Toast {
+                                                message: localizer.t_fmt(
+                                                    "common.prefs.theme.exported",
+                                                    &[("file", fname.as_str())],
+                                                ),
+                                            },
+                                        );
+                                    }
+                                    Err(err) => {
+                                        push_msg(
+                                            wv,
+                                            &ServerMessage::Dialog {
+                                                spec: AppDialogSpec::notice_i18n(
+                                                    &localizer,
+                                                    "warning",
+                                                    localizer.t("common.dialog.notice_title"),
+                                                    err,
+                                                    None,
+                                                ),
+                                            },
+                                        );
+                                    }
+                                }
+                            }
                         }
                         IpcRequest::ListFonts => {
                             let p = proxy.clone();

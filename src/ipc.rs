@@ -55,6 +55,7 @@ pub enum IpcRequest {
     OpenThemesDir,
     OpenCustomCss,
     ReloadThemes,
+    ExportTheme,
     ListFonts,
     ReloadFonts,
     OpenFontsFolder,
@@ -150,6 +151,7 @@ pub enum ServerMessage<'a> {
     },
     ThemesReloaded {
         themes: Vec<cael_core::themes::ThemeInfo>,
+        theme_warnings: Vec<cael_core::themes::ThemeWarning>,
         css: &'a str,
     },
     FontsListed {
@@ -244,6 +246,10 @@ mod tests {
         assert!(matches!(
             parse_ipc_request(r#"{"action":"open_fonts_folder"}"#),
             Some(IpcRequest::OpenFontsFolder)
+        ));
+        assert!(matches!(
+            parse_ipc_request(r#"{"action":"export_theme"}"#),
+            Some(IpcRequest::ExportTheme)
         ));
     }
 }

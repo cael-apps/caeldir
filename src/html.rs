@@ -3,7 +3,8 @@ use crate::{APP_VERSION, META};
 use cael_core::fonts::UserFontsPayload;
 use cael_core::i18n::{strip_unsafe_bidi_controls, I18nBootPayload, Localizer};
 use cael_core::themes::{
-    list_themes, load_custom_css, neutralize_style_close, resolve_theme_css, ThemeInfo,
+    load_custom_css, load_themes, neutralize_style_close, resolve_theme_css, ThemeInfo,
+    ThemeWarning,
 };
 use cael_core::util::{escape_html_text, strip_bidi_controls};
 use cael_shell::appearance::{effective_theme_str, ThemeMode};
@@ -26,6 +27,7 @@ struct BootPayload<'a> {
     config: &'a AppConfig,
     effective_theme: &'static str,
     themes: Vec<ThemeInfo>,
+    theme_warnings: Vec<ThemeWarning>,
     recent_display: Vec<RecentDisplayItem>,
     initial_folder: Option<String>,
     config_path_display: String,
@@ -151,6 +153,7 @@ pub fn build_index_html(
             display: strip_bidi_controls(p),
         })
         .collect();
+    let theme_catalog = load_themes(&META);
     let boot = BootPayload {
         app_name: META.display_name,
         version: APP_VERSION,
@@ -160,7 +163,8 @@ pub fn build_index_html(
         is_windows: cfg!(target_os = "windows"),
         config: cfg,
         effective_theme,
-        themes: list_themes(&META),
+        themes: theme_catalog.themes,
+        theme_warnings: theme_catalog.warnings,
         recent_display,
         initial_folder: initial_folder.map(strip_bidi_controls),
         config_path_display: strip_bidi_controls(&META.config_toml_path().to_string_lossy()),

@@ -78,7 +78,9 @@
     systemFonts: null,
     loadingSystemFonts: false,
     userFonts: boot.user_fonts || { generation: 0, families: [], faces: [], warnings: [] },
+    themeWarnings: Array.isArray(boot.theme_warnings) ? boot.theme_warnings : [],
     activeFontPrefsApi: null,
+    activeThemeActionsApi: null,
   };
 
   function postIpc(action, payload = {}) {
@@ -1500,6 +1502,7 @@
             el("label", "prefs-row-label", tr("caeldir.prefs.color_theme", "Color Theme")),
           );
           const sel = el("select", "pop-select");
+          sel.id = "pref-color-theme";
           UI.orderThemes(state.themes).forEach((t) => {
             const opt = document.createElement("option");
             opt.value = t.id;
@@ -1575,32 +1578,17 @@
             );
           }
 
-          const actions = el("div", "prefs-actions-row");
-          const openThemes = el(
-            "button",
-            "about-btn",
-            tr("caeldir.prefs.open_themes_folder", "Open Themes Folder"),
-          );
-          openThemes.type = "button";
-          openThemes.addEventListener("click", () => postIpc("open_themes_dir"));
-          const openCss = el(
-            "button",
-            "about-btn",
-            tr("caeldir.prefs.open_custom_css", "Open custom.css"),
-          );
-          openCss.type = "button";
-          openCss.addEventListener("click", () => postIpc("open_custom_css"));
-          const reloadThemes = el(
-            "button",
-            "about-btn",
-            tr("caeldir.prefs.reload_themes", "Reload Themes"),
-          );
-          reloadThemes.type = "button";
-          reloadThemes.addEventListener("click", () => postIpc("reload_themes"));
-          actions.appendChild(openThemes);
-          actions.appendChild(openCss);
-          actions.appendChild(reloadThemes);
-          panel.appendChild(actions);
+          state.activeThemeActionsApi = UI.buildThemeActionsSection({
+            deferReloadStatus: true,
+            warnings: state.themeWarnings,
+            showCustomCss: true,
+            customCssLabel: tr("caeldir.prefs.open_custom_css", "Open custom.css"),
+            onOpenFolder: () => postIpc("open_themes_dir"),
+            onOpenCustomCss: () => postIpc("open_custom_css"),
+            onExportCurrent: () => postIpc("export_theme"),
+            onReload: () => postIpc("reload_themes"),
+          });
+          panel.appendChild(state.activeThemeActionsApi.element);
 
           if (!state.systemFonts && !state.loadingSystemFonts) {
             state.loadingSystemFonts = true;
@@ -1749,6 +1737,7 @@
       categories,
       onClose: () => {
         state.activeFontPrefsApi = null;
+        state.activeThemeActionsApi = null;
       },
     });
   }
@@ -2037,13 +2026,34 @@
       case "theme_applied":
         applyThemePayload(msg);
         break;
-      case "themes_reloaded":
+      case "themes_reloaded": {
         if (Array.isArray(msg.themes)) state.themes = msg.themes;
+        if (Array.isArray(msg.theme_warnings)) state.themeWarnings = msg.theme_warnings;
         if (typeof msg.css === "string") {
           const styleEl = document.getElementById("cael-theme-style");
           if (styleEl) styleEl.textContent = msg.css;
         }
+        const themeSel = document.getElementById("pref-color-theme");
+        if (themeSel) {
+          const current = state.config.color_theme || "default";
+          themeSel.textContent = "";
+          UI.orderThemes(state.themes).forEach((t) => {
+            const opt = document.createElement("option");
+            opt.value = t.id;
+            const label = UI.themeDisplayName(t);
+            opt.textContent = t.is_user
+              ? tr("caeldir.prefs.theme_custom_suffix", "{name} (Custom)", { name: label })
+              : label;
+            themeSel.appendChild(opt);
+          });
+          themeSel.value = state.themes.some((t) => t.id === current) ? current : "default";
+        }
+        state.activeThemeActionsApi?.updateWarnings(
+          state.themeWarnings,
+          tr("common.prefs.theme.reloaded", "Themes reloaded."),
+        );
         break;
+      }
       case "recent_updated":
         state.recent = Array.isArray(msg.items) ? msg.items : [];
         renderRecentDirs();

@@ -91,7 +91,7 @@ All non-English built-in catalogs were initially AI-translated — native-speake
 ### Data Locations
 
 - Settings & recent paths: `%APPDATA%\Cael\CaelDIR\config.toml` (Windows) / `~/.config/cael/caeldir/config.toml` (Linux)
-- Custom themes & CSS overrides: `%APPDATA%\Cael\CaelDIR\themes\*.css` and `custom.css` (Windows) / `~/.config/cael/caeldir/themes/*.css` and `custom.css` (Linux)
+- Custom themes & CSS overrides: `%APPDATA%\Cael\CaelDIR\themes\*.css`, shared `%APPDATA%\Cael\themes\*.css`, and `custom.css` (Windows) / `~/.config/cael/caeldir/themes/*.css`, shared `~/.config/cael/themes/*.css`, and `custom.css` (Linux)
 - Drop-in custom fonts (`.woff2`, `.ttf`, `.otf`): `%APPDATA%\Cael\CaelDIR\fonts\` and shared `%APPDATA%\Cael\fonts\` (Windows) / `~/.config/cael/caeldir/fonts/` and shared `~/.config/cael/fonts/` (Linux)
 - Drop-in locale catalogs: `%APPDATA%\Cael\CaelDIR\locales\*.json` and shared `%APPDATA%\Cael\locales\*.json` (Windows) / `~/.config/cael/caeldir/locales/*.json` and shared `~/.config/cael/locales/*.json` (Linux)
 - WebView profile cache: `%LOCALAPPDATA%\Cael\CaelDIR\WebView2` (Windows) / `~/.local/share/cael/caeldir/WebKit` (Linux)
