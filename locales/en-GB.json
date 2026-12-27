@@ -1,0 +1,17 @@
+{
+  "_meta": {
+    "code": "en-GB",
+    "name": "English (UK)",
+    "nativeName": "English (UK)",
+    "dir": "ltr",
+    "fallback": "en-US"
+  },
+  "strings": {
+    "caeldir.app.description": "Fast, offline disk usage analyser with interactive treemap, expandable folder tree, and extension breakdown.",
+    "caeldir.empty.subtitle": "Offline read-only disk usage & directory tree analyser.",
+    "caeldir.prefs.color_theme": "Colour Theme",
+    "caeldir.prefs.match_titlebar": "Match Titlebar Colour",
+    "caeldir.prefs.behavior": "Behaviour",
+    "caeldir.dialog.choose_folder_title": "Choose Folder to Analyse"
+  }
+}

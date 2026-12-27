@@ -1,3 +1,4 @@
+use cael_core::i18n::sanitize_config_language;
 use cael_core::themes::sanitize_theme_id;
 use cael_core::util::{has_ntfs_ads_colon, is_unc_or_device_path_str, paths_equal};
 use cael_shell::appearance::ThemeMode;
@@ -19,6 +20,7 @@ pub const DEFAULT_ZOOM_PERCENT: u32 = 100;
 pub struct AppConfig {
     pub theme_mode: ThemeMode,
     pub color_theme: String,
+    pub language: String,
     pub boost_contrast: bool,
     pub backdrop_blur: bool,
     pub match_titlebar_color: bool,
@@ -38,6 +40,7 @@ impl Default for AppConfig {
         Self {
             theme_mode: ThemeMode::System,
             color_theme: "default".to_string(),
+            language: "system".to_string(),
             boost_contrast: false,
             backdrop_blur: false,
             match_titlebar_color: true,
@@ -58,6 +61,7 @@ impl ClampableConfig for AppConfig {
     fn clamp(&mut self) {
         self.window.clamp();
         self.color_theme = sanitize_theme_id(&self.color_theme);
+        self.language = sanitize_config_language(&self.language);
         self.treemap_max_tiles = self
             .treemap_max_tiles
             .clamp(MIN_TREEMAP_TILES, MAX_TREEMAP_TILES);
@@ -177,5 +181,19 @@ mod tests {
         assert_eq!(cfg.recent_dirs.len(), MAX_RECENT_DIRS);
         cfg.record_recent_dir(r"\\evil\share");
         assert_eq!(cfg.recent_dirs[0], "folder-10");
+    }
+
+    #[test]
+    fn test_language_default_and_clamp() {
+        let mut cfg: AppConfig = serde_json::from_str("{}").expect("deserialize empty config");
+        assert_eq!(cfg.language, "system");
+
+        cfg.language = "../en-US".to_string();
+        cfg.clamp();
+        assert_eq!(cfg.language, "system");
+
+        cfg.language = "NO".to_string();
+        cfg.clamp();
+        assert_eq!(cfg.language, "nb");
     }
 }

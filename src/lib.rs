@@ -1,5 +1,6 @@
 pub mod config;
 pub mod html;
+pub mod i18n;
 pub mod ipc;
 pub mod scanner;
 pub mod treemap;
