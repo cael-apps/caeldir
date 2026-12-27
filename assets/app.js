@@ -1494,12 +1494,13 @@
             el("label", "prefs-row-label", tr("caeldir.prefs.color_theme", "Color Theme")),
           );
           const sel = el("select", "pop-select");
-          state.themes.forEach((t) => {
+          UI.orderThemes(state.themes).forEach((t) => {
             const opt = document.createElement("option");
             opt.value = t.id;
+            const label = UI.themeDisplayName(t);
             opt.textContent = t.is_user
-              ? tr("caeldir.prefs.theme_custom_suffix", "{name} (Custom)", { name: t.name })
-              : t.name;
+              ? tr("caeldir.prefs.theme_custom_suffix", "{name} (Custom)", { name: label })
+              : label;
             sel.appendChild(opt);
           });
           sel.value = state.config.color_theme || "default";
@@ -1862,11 +1863,11 @@
             run: () => openAbout(),
           },
         ];
-        state.themes.forEach((t) => {
+        UI.orderThemes(state.themes).forEach((t) => {
           items.push({
             badge: themeBadge,
             mode: "themes",
-            title: t.name,
+            title: UI.themeDisplayName(t),
             sub: t.is_user
               ? tr("caeldir.palette.theme_custom", "Custom theme")
               : tr("caeldir.palette.theme_builtin", "Built-in"),
