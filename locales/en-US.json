@@ -108,6 +108,10 @@
     "caeldir.treemap.title": "Size Map",
     "caeldir.treemap.empty": "No non-empty items in this view.",
     "caeldir.treemap.summary": "{size} · {tiles}",
+    "caeldir.treemap.other_tile": {
+      "one": "Other ({count} item)",
+      "other": "Other ({count} items)"
+    },
     "caeldir.table.caption_default": "Directory contents",
     "caeldir.table.caption": "Directory contents for {path} ({items})",
     "caeldir.table.col_name": "Name",
@@ -124,6 +128,7 @@
     "caeldir.table.sort_asc": "ascending",
     "caeldir.table.sort_desc": "descending",
     "caeldir.ext.title": "Extensions",
+    "caeldir.ext.none": "(no ext)",
     "caeldir.ext.filter_announce": "Filtering by {label} files.",
     "caeldir.ext.filter_cleared": "Extension filter cleared.",
     "caeldir.ext.option_label": "{label} ({count})",
@@ -152,6 +157,9 @@
       "one": "{count} error",
       "other": "{count} errors"
     },
+    "caeldir.type.folder": "Folder",
+    "caeldir.type.skipped_link": "Skipped link",
+    "caeldir.type.file": "File",
     "caeldir.status.elapsed_ms": "{ms} ms",
     "caeldir.status.ram_metrics": "RAM: {size}",
     "caeldir.prefs.appearance": "Appearance",

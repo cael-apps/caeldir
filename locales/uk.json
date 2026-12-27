@@ -108,6 +108,12 @@
     "caeldir.treemap.title": "Мапа розмірів",
     "caeldir.treemap.empty": "У цьому поданні немає непорожніх елементів.",
     "caeldir.treemap.summary": "{size} · {tiles}",
+    "caeldir.treemap.other_tile": {
+      "one": "Інше ({count} елемент)",
+      "few": "Інше ({count} елементи)",
+      "many": "Інше ({count} елементів)",
+      "other": "Інше ({count} елемента)"
+    },
     "caeldir.table.caption_default": "Вміст теки",
     "caeldir.table.caption": "Вміст теки {path} ({items})",
     "caeldir.table.col_name": "Назва",
@@ -124,6 +130,7 @@
     "caeldir.table.sort_asc": "за зростанням",
     "caeldir.table.sort_desc": "за спаданням",
     "caeldir.ext.title": "Розширення",
+    "caeldir.ext.none": "(без розширення)",
     "caeldir.ext.filter_announce": "Фільтрування за файлами {label}.",
     "caeldir.ext.filter_cleared": "Фільтр розширень очищено.",
     "caeldir.ext.option_label": "{label} ({count})",
@@ -164,6 +171,9 @@
       "many": "{count} помилок",
       "other": "{count} помилки"
     },
+    "caeldir.type.folder": "Тека",
+    "caeldir.type.skipped_link": "Пропущене посилання",
+    "caeldir.type.file": "Файл",
     "caeldir.status.elapsed_ms": "{ms} мс",
     "caeldir.status.ram_metrics": "RAM: {size}",
     "caeldir.prefs.appearance": "Оформлення",

@@ -108,6 +108,9 @@
     "caeldir.treemap.title": "サイズマップ",
     "caeldir.treemap.empty": "このビューに空でない項目はありません。",
     "caeldir.treemap.summary": "{size} · {tiles}",
+    "caeldir.treemap.other_tile": {
+      "other": "その他 ({count} 個の項目)"
+    },
     "caeldir.table.caption_default": "フォルダーの内容",
     "caeldir.table.caption": "{path} の内容 ({items})",
     "caeldir.table.col_name": "名前",
@@ -124,6 +127,7 @@
     "caeldir.table.sort_asc": "昇順",
     "caeldir.table.sort_desc": "降順",
     "caeldir.ext.title": "拡張子",
+    "caeldir.ext.none": "(拡張子なし)",
     "caeldir.ext.filter_announce": "{label} ファイルで絞り込んでいます。",
     "caeldir.ext.filter_cleared": "拡張子フィルターをクリアしました。",
     "caeldir.ext.option_label": "{label} ({count})",
@@ -146,6 +150,9 @@
     "caeldir.count.errors": {
       "other": "{count} 件のエラー"
     },
+    "caeldir.type.folder": "フォルダー",
+    "caeldir.type.skipped_link": "スキップされたリンク",
+    "caeldir.type.file": "ファイル",
     "caeldir.status.elapsed_ms": "{ms} ms",
     "caeldir.status.ram_metrics": "RAM: {size}",
     "caeldir.prefs.appearance": "外観",

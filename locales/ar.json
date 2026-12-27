@@ -108,6 +108,14 @@
     "caeldir.treemap.title": "خريطة الحجم",
     "caeldir.treemap.empty": "لا توجد عناصر غير فارغة في هذا العرض.",
     "caeldir.treemap.summary": "{size} · {tiles}",
+    "caeldir.treemap.other_tile": {
+      "zero": "أخرى (لا توجد عناصر)",
+      "one": "أخرى (عنصر واحد)",
+      "two": "أخرى (عنصران)",
+      "few": "أخرى ({count} عناصر)",
+      "many": "أخرى ({count} عنصرًا)",
+      "other": "أخرى ({count} عنصر)"
+    },
     "caeldir.table.caption_default": "محتويات المجلد",
     "caeldir.table.caption": "محتويات المجلد لـ {path} ({items})",
     "caeldir.table.col_name": "الاسم",
@@ -124,6 +132,7 @@
     "caeldir.table.sort_asc": "تصاعديًا",
     "caeldir.table.sort_desc": "تنازليًا",
     "caeldir.ext.title": "الامتدادات",
+    "caeldir.ext.none": "(بدون امتداد)",
     "caeldir.ext.filter_announce": "التصفية حسب ملفات {label}.",
     "caeldir.ext.filter_cleared": "تم مسح تصفية الامتدادات.",
     "caeldir.ext.option_label": "{label} ({count})",
@@ -176,6 +185,9 @@
       "many": "{count} خطأً",
       "other": "{count} خطأ"
     },
+    "caeldir.type.folder": "مجلد",
+    "caeldir.type.skipped_link": "رابط تم تخطيه",
+    "caeldir.type.file": "ملف",
     "caeldir.status.elapsed_ms": "{ms} مللي ث",
     "caeldir.status.ram_metrics": "RAM: {size}",
     "caeldir.prefs.appearance": "المظهر",

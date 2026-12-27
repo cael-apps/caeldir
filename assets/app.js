@@ -20,9 +20,6 @@
   if (I18n && typeof I18n.init === "function") {
     I18n.init(boot.i18n);
   }
-  if (I18n && typeof I18n.applyDom === "function") {
-    I18n.applyDom(document);
-  }
 
   const state = {
     config: {
@@ -729,6 +726,32 @@
     });
   }
 
+  function extDisplayLabel(stat) {
+    if (!stat) return "";
+    if (stat.ext === "" || stat.label === "(no ext)") {
+      return tr("caeldir.ext.none", "(no ext)");
+    }
+    return stat.label;
+  }
+
+  function rowTypeLabel(row) {
+    if (!row) return "";
+    if (row.kind === "dir") return tr("caeldir.type.folder", "Folder");
+    if (row.kind === "skipped_link") return tr("caeldir.type.skipped_link", "Skipped link");
+    if (row.kind === "file" && !row.ext) return tr("caeldir.type.file", "File");
+    return row.type_label;
+  }
+
+  function treemapTileLabel(tile) {
+    if (tile.kind === "other" || tile.id === null) {
+      const count = Number(tile.other_count);
+      if (Number.isFinite(count) && count > 0) {
+        return tr("caeldir.treemap.other_tile", "Other ({count} items)", { count });
+      }
+    }
+    return tile.label;
+  }
+
   function renderBreadcrumbs(listing) {
     const bar = document.getElementById("breadcrumb-bar");
     if (!bar) return;
@@ -761,7 +784,16 @@
       });
       bar.appendChild(btn);
     });
-    bar.scrollLeft = bar.scrollWidth;
+    const isRtl =
+      (I18n && typeof I18n.getDir === "function" ? I18n.getDir() : "ltr") === "rtl";
+    if (isRtl) {
+      const lastCrumb = bar.querySelector(".crumb-btn:last-of-type");
+      if (lastCrumb && typeof lastCrumb.scrollIntoView === "function") {
+        lastCrumb.scrollIntoView({ inline: "end", block: "nearest" });
+      }
+    } else {
+      bar.scrollLeft = bar.scrollWidth;
+    }
   }
 
   function renderExtensions() {
@@ -781,7 +813,7 @@
         const opt = document.createElement("option");
         opt.value = stat.ext === "" ? "__none__" : stat.ext;
         opt.textContent = tr("caeldir.ext.option_label", "{label} ({count})", {
-          label: stat.label,
+          label: extDisplayLabel(stat),
           count: formatInt(stat.file_count),
         });
         extSelect.appendChild(opt);
@@ -812,9 +844,14 @@
         btn.setAttribute("aria-pressed", "false");
       }
 
+      const label = extDisplayLabel(stat);
       const top = el("div", "ext-row-top");
-      const nameEl = el("bdi", "ext-name cael-ltr-isolate", stat.label);
-      nameEl.dir = "ltr";
+      const nameEl = el(
+        "bdi",
+        stat.ext === "" ? "ext-name" : "ext-name cael-ltr-isolate",
+        label,
+      );
+      nameEl.dir = stat.ext === "" ? "auto" : "ltr";
       top.appendChild(nameEl);
       top.appendChild(el("span", "ext-bytes", formatBytes(stat.total_bytes)));
       btn.appendChild(top);
@@ -837,7 +874,7 @@
         UI.announce(
           state.filterExt
             ? tr("caeldir.ext.filter_announce", "Filtering by {label} files.", {
-                label: stat.label,
+                label,
               })
             : tr("caeldir.ext.filter_cleared", "Extension filter cleared."),
         );
@@ -912,16 +949,17 @@
       node.style.width = `${(tile.w * 100).toFixed(4)}%`;
       node.style.height = `${(tile.h * 100).toFixed(4)}%`;
 
+      const tileLabel = treemapTileLabel(tile);
       const sizeText = formatBytes(tile.size);
       const pctText = formatPercent(tile.percent);
-      const desc = `${tile.label} — ${sizeText} (${pctText})`;
+      const desc = `${tileLabel} — ${sizeText} (${pctText})`;
       node.title = desc;
       if (!isOther) {
         node.setAttribute("aria-label", desc);
       }
 
       if (tile.w >= 0.06 && tile.h >= 0.14) {
-        node.appendChild(el("span", "tm-label", tile.label));
+        node.appendChild(el("span", "tm-label", tileLabel));
       }
       if (tile.w >= 0.09 && tile.h >= 0.28) {
         node.appendChild(el("span", "tm-meta", `${sizeText} · ${pctText}`));
@@ -1110,8 +1148,9 @@
       );
       rowEl.appendChild(tdFiles);
 
-      const tdType = el("td", "", row.type_label);
-      tdType.title = row.type_label;
+      const typeLabel = rowTypeLabel(row);
+      const tdType = el("td", "", typeLabel);
+      tdType.title = typeLabel;
       rowEl.appendChild(tdType);
 
       rowEl.addEventListener("pointerenter", () => {
@@ -1811,7 +1850,7 @@
           items.push({
             badge: extBadge,
             mode: "headings",
-            title: ext.label,
+            title: extDisplayLabel(ext),
             sub: tr("caeldir.ext.sub_label", "{size} · {files}", {
               size: formatBytes(ext.total_bytes),
               files: tr("caeldir.count.files", "{count} files", {

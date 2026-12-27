@@ -6,7 +6,8 @@ use cael_core::single_instance;
 use cael_core::themes::{list_themes, sanitize_theme_id};
 use cael_core::updater::check_for_updates;
 use cael_core::util::{
-    has_ntfs_ads_colon, is_symlink_or_reparse_path, is_unc_or_device_path_str, strip_bidi_controls,
+    has_ntfs_ads_colon, has_relative_symlink_component, is_symlink_or_reparse_path,
+    is_unc_or_device_path_str, strip_bidi_controls, symlink_targets_unc,
 };
 use cael_core::windows_assoc;
 use cael_shell::appearance::{apply_window_appearance, effective_theme_str, ThemeMode};
@@ -161,10 +162,15 @@ fn scan_error_headline(localizer: &Localizer, err: &ScanError) -> String {
     localizer.t(key).to_string()
 }
 
-fn ensure_safe_dir(dir: &Path) -> Result<(), String> {
+fn ensure_safe_dir_with_base(base: Option<&Path>, dir: &Path) -> Result<(), String> {
     let raw = dir.to_string_lossy();
-    if is_unc_or_device_path_str(&raw) || has_ntfs_ads_colon(dir) {
+    if is_unc_or_device_path_str(&raw) || has_ntfs_ads_colon(dir) || symlink_targets_unc(dir) {
         return Err("Invalid directory path".to_string());
+    }
+    if let Some(b) = base {
+        if has_relative_symlink_component(b, dir) {
+            return Err("Invalid directory path".to_string());
+        }
     }
     match std::fs::symlink_metadata(dir) {
         Ok(meta) => {
@@ -174,10 +180,31 @@ fn ensure_safe_dir(dir: &Path) -> Result<(), String> {
             Ok(())
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            std::fs::create_dir_all(dir).map_err(|err| err.to_string())
+            std::fs::create_dir_all(dir).map_err(|err| err.to_string())?;
+            if symlink_targets_unc(dir) {
+                return Err("Invalid directory path".to_string());
+            }
+            if let Some(b) = base {
+                if has_relative_symlink_component(b, dir) {
+                    return Err("Invalid directory path".to_string());
+                }
+            }
+            let meta = std::fs::symlink_metadata(dir).map_err(|err| err.to_string())?;
+            if is_symlink_or_reparse_path(dir, &meta) || !meta.file_type().is_dir() {
+                return Err("Invalid directory path".to_string());
+            }
+            Ok(())
         }
         Err(e) => Err(e.to_string()),
     }
+}
+
+fn ensure_safe_dir(dir: &Path) -> Result<(), String> {
+    // `META.locales_dir()` is `<config_dir>/<publisher>/<app>/locales`; walk up three levels
+    // so every existing app-owned component (`Cael`/`cael`, `CaelDIR`/`caeldir`, `locales`)
+    // is checked without rejecting legitimate OS-level symlinks above `config_dir`.
+    let base = dir.parent().and_then(Path::parent).and_then(Path::parent);
+    ensure_safe_dir_with_base(base, dir)
 }
 
 fn is_allowed_protocol_navigation(url: &str) -> bool {
@@ -1226,4 +1253,107 @@ fn main() {
             _ => {}
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    fn try_create_dir_symlink(target: &Path, link: &Path) -> bool {
+        std::os::unix::fs::symlink(target, link).is_ok()
+    }
+
+    #[cfg(windows)]
+    fn try_create_dir_symlink(target: &Path, link: &Path) -> bool {
+        match std::os::windows::fs::symlink_dir(target, link) {
+            Ok(()) => true,
+            Err(err) if err.raw_os_error() == Some(1314) => {
+                eprintln!("Skipping symlink test on Windows without symlink privilege: {err}");
+                false
+            }
+            Err(err) => {
+                eprintln!("Skipping symlink test on Windows: {err}");
+                false
+            }
+        }
+    }
+
+    #[test]
+    fn ensure_safe_dir_rejects_unc_and_device_paths() {
+        for bad in [
+            r"\\server\share\Cael\CaelDIR\locales",
+            r"\\?\UNC\server\share\Cael\CaelDIR\locales",
+            r"//server/share/Cael/CaelDIR/locales",
+            r"\\.\pipe\caeldir",
+        ] {
+            let p = Path::new(bad);
+            assert!(
+                ensure_safe_dir(p).is_err(),
+                "expected UNC/device rejection for {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn ensure_safe_dir_rejects_ntfs_ads_colon() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ads = tmp
+            .path()
+            .join("Cael")
+            .join("CaelDIR")
+            .join("locales:stream");
+        assert!(ensure_safe_dir(&ads).is_err());
+        assert!(ensure_safe_dir(Path::new(r"C:\safe\Cael\CaelDIR\locales:ads")).is_err());
+    }
+
+    #[test]
+    fn ensure_safe_dir_creates_and_accepts_regular_dir() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let target = tmp.path().join("Cael").join("CaelDIR").join("locales");
+        assert!(ensure_safe_dir_with_base(Some(tmp.path()), &target).is_ok());
+        assert!(target.is_dir());
+        assert!(ensure_safe_dir_with_base(Some(tmp.path()), &target).is_ok());
+    }
+
+    #[test]
+    fn ensure_safe_dir_rejects_regular_file() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let app_dir = tmp.path().join("Cael").join("CaelDIR");
+        std::fs::create_dir_all(&app_dir).expect("create app dir");
+        let file_path = app_dir.join("locales");
+        std::fs::write(&file_path, b"not a directory").expect("write file");
+        assert!(ensure_safe_dir_with_base(Some(tmp.path()), &file_path).is_err());
+    }
+
+    #[test]
+    fn ensure_safe_dir_rejects_symlink_in_app_owned_tail() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let real_dir = tmp.path().join("outside");
+        std::fs::create_dir_all(&real_dir).expect("create real dir");
+        let pub_link = tmp.path().join("Cael");
+        if !try_create_dir_symlink(&real_dir, &pub_link) {
+            return;
+        }
+        let target = pub_link.join("CaelDIR").join("locales");
+        assert!(ensure_safe_dir_with_base(Some(tmp.path()), &target).is_err());
+        assert!(
+            !real_dir.join("CaelDIR").exists(),
+            "create_dir_all must not follow a symlinked publisher dir"
+        );
+    }
+
+    #[test]
+    fn ensure_safe_dir_rejects_symlink_leaf() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let real_dir = tmp.path().join("real_locales");
+        std::fs::create_dir_all(&real_dir).expect("create real dir");
+        let app_dir = tmp.path().join("Cael").join("CaelDIR");
+        std::fs::create_dir_all(&app_dir).expect("create app dir");
+        let leaf_link = app_dir.join("locales");
+        if !try_create_dir_symlink(&real_dir, &leaf_link) {
+            return;
+        }
+        assert!(ensure_safe_dir_with_base(Some(tmp.path()), &leaf_link).is_err());
+    }
 }
