@@ -1,3 +1,4 @@
+use cael_core::fonts::{sanitize_font_pref, FONT_VALUE_DEFAULT};
 use cael_core::i18n::sanitize_config_language;
 use cael_core::themes::sanitize_theme_id;
 use cael_core::util::{has_ntfs_ads_colon, is_unc_or_device_path_str, paths_equal};
@@ -21,6 +22,8 @@ pub struct AppConfig {
     pub theme_mode: ThemeMode,
     pub color_theme: String,
     pub language: String,
+    pub ui_font: String,
+    pub mono_font: String,
     pub boost_contrast: bool,
     pub backdrop_blur: bool,
     pub match_titlebar_color: bool,
@@ -41,6 +44,8 @@ impl Default for AppConfig {
             theme_mode: ThemeMode::System,
             color_theme: "default".to_string(),
             language: "system".to_string(),
+            ui_font: FONT_VALUE_DEFAULT.to_string(),
+            mono_font: FONT_VALUE_DEFAULT.to_string(),
             boost_contrast: false,
             backdrop_blur: false,
             match_titlebar_color: true,
@@ -62,6 +67,8 @@ impl ClampableConfig for AppConfig {
         self.window.clamp();
         self.color_theme = sanitize_theme_id(&self.color_theme);
         self.language = sanitize_config_language(&self.language);
+        self.ui_font = sanitize_font_pref(&self.ui_font);
+        self.mono_font = sanitize_font_pref(&self.mono_font);
         self.treemap_max_tiles = self
             .treemap_max_tiles
             .clamp(MIN_TREEMAP_TILES, MAX_TREEMAP_TILES);
@@ -195,5 +202,30 @@ mod tests {
         cfg.language = "NO".to_string();
         cfg.clamp();
         assert_eq!(cfg.language, "nb");
+    }
+
+    #[test]
+    fn test_font_prefs_default_and_clamp() {
+        let mut cfg: AppConfig = serde_json::from_str("{}").expect("deserialize empty config");
+        assert_eq!(cfg.ui_font, "default");
+        assert_eq!(cfg.mono_font, "default");
+
+        cfg.ui_font = "System".to_string();
+        cfg.mono_font = "Cascadia Mono".to_string();
+        cfg.clamp();
+        assert_eq!(cfg.ui_font, "system");
+        assert_eq!(cfg.mono_font, "Cascadia Mono");
+
+        cfg.ui_font = "Evil; background:url(x)".to_string();
+        cfg.mono_font = "Bad<script>".to_string();
+        cfg.clamp();
+        assert_eq!(cfg.ui_font, "default");
+        assert_eq!(cfg.mono_font, "default");
+
+        cfg.ui_font = "a".repeat(120);
+        cfg.mono_font = "Roboto\u{202E}Mono".to_string();
+        cfg.clamp();
+        assert_eq!(cfg.ui_font, "default");
+        assert_eq!(cfg.mono_font, "RobotoMono");
     }
 }

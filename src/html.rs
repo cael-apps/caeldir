@@ -1,5 +1,6 @@
 use crate::config::AppConfig;
 use crate::{APP_VERSION, META};
+use cael_core::fonts::UserFontsPayload;
 use cael_core::i18n::{strip_unsafe_bidi_controls, I18nBootPayload, Localizer};
 use cael_core::themes::{
     list_themes, load_custom_css, neutralize_style_close, resolve_theme_css, ThemeInfo,
@@ -32,6 +33,7 @@ struct BootPayload<'a> {
     custom_css_display: String,
     is_registered: bool,
     i18n: I18nBootPayload,
+    user_fonts: &'a UserFontsPayload,
 }
 
 #[derive(Serialize)]
@@ -57,6 +59,7 @@ pub fn build_index_html(
     is_registered: bool,
     localizer: &Localizer,
     i18n_payload: I18nBootPayload,
+    user_fonts: &UserFontsPayload,
 ) -> String {
     let nonce = generate_nonce();
     let app_origin = custom_protocol_origin(META.slug);
@@ -165,6 +168,7 @@ pub fn build_index_html(
         custom_css_display: strip_bidi_controls(&META.custom_css_path().to_string_lossy()),
         is_registered,
         i18n: i18n_payload,
+        user_fonts,
     };
     let safe_boot_json = safe_json_for_script_tag(&boot);
 

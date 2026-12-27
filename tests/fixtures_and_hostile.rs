@@ -413,6 +413,7 @@ fn test_html_shell_csp_nonce_and_breakout_escaping() {
     let cfg = AppConfig::default();
     let (localizer, i18n_payload) = caeldir::i18n::load_runtime_i18n("en-US");
     let hostile_folder = "C:\\tmp\\\u{202E}bad</script><script>alert(1)</script>";
+    let empty_user_fonts = cael_core::fonts::UserFontsPayload::default();
     let html1 = build_index_html(
         &cfg,
         false,
@@ -420,6 +421,7 @@ fn test_html_shell_csp_nonce_and_breakout_escaping() {
         false,
         &localizer,
         i18n_payload.clone(),
+        &empty_user_fonts,
     );
     let html2 = build_index_html(
         &cfg,
@@ -428,6 +430,7 @@ fn test_html_shell_csp_nonce_and_breakout_escaping() {
         false,
         &localizer,
         i18n_payload,
+        &empty_user_fonts,
     );
     assert_ne!(html1, html2);
     assert!(!html1.contains("</script><script>alert(1)"));
@@ -467,7 +470,16 @@ fn test_html_shell_arabic_rtl_and_hostile_dropin_escaping() {
         ..Default::default()
     };
     let (ar_loc, ar_payload) = caeldir::i18n::load_runtime_i18n("ar");
-    let ar_html = build_index_html(&cfg, false, None, false, &ar_loc, ar_payload);
+    let empty_user_fonts = cael_core::fonts::UserFontsPayload::default();
+    let ar_html = build_index_html(
+        &cfg,
+        false,
+        None,
+        false,
+        &ar_loc,
+        ar_payload,
+        &empty_user_fonts,
+    );
     assert!(ar_html.contains("lang=\"ar\" dir=\"rtl\""));
     assert!(ar_html.contains(&escape_html_text(ar_loc.t("caeldir.a11y.skip_to_contents"))));
     assert!(ar_html.contains("\"active_locale\":\"ar\""));
@@ -521,7 +533,15 @@ fn test_html_shell_arabic_rtl_and_hostile_dropin_escaping() {
         &empty,
         Vec::new(),
     );
-    let hostile_html = build_index_html(&cfg, false, None, false, &hostile_loc, hostile_payload);
+    let hostile_html = build_index_html(
+        &cfg,
+        false,
+        None,
+        false,
+        &hostile_loc,
+        hostile_payload,
+        &empty_user_fonts,
+    );
     assert!(!hostile_html.contains("<img src=x onerror="));
     assert!(!hostile_html.contains("<script>alert(2)</script>"));
     assert!(!hostile_html.contains('\u{202E}'));
@@ -536,6 +556,27 @@ fn test_html_shell_arabic_rtl_and_hostile_dropin_escaping() {
         .expect("boot payload end");
     let boot_slice = &hostile_html[boot_start..boot_start + boot_end];
     assert!(!boot_slice.to_ascii_lowercase().contains("</script"));
+}
+
+#[test]
+fn test_cael_protocol_serves_bundled_and_rejects_hostile_user_fonts() {
+    use cael_core::fonts::UserFontStore;
+    use cael_shell::protocol::resolve_cael_asset;
+
+    let store = UserFontStore::new();
+    let bundled = resolve_cael_asset(
+        "/cael/fonts/AtkinsonHyperlegibleNext-Variable.woff2",
+        Some(&store),
+    )
+    .expect("bundled Atkinson Next font should resolve");
+    assert_eq!(bundled.mime, "font/woff2");
+    assert!(bundled.bytes.starts_with(b"wOF2"));
+
+    assert!(resolve_cael_asset("/cael/user-fonts/../secret", Some(&store)).is_none());
+    assert!(resolve_cael_asset("/cael/user-fonts/UF-1-0", Some(&store)).is_none());
+    assert!(
+        resolve_cael_asset("/cael/user-fonts/uf-999-0-0000000000000000", Some(&store)).is_none()
+    );
 }
 
 #[test]

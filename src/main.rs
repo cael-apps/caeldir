@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use cael_core::app_meta::AppMeta;
+use cael_core::fonts::{list_system_fonts, sanitize_font_pref, UserFontStore};
 use cael_core::i18n::{sanitize_config_language, write_exported_locale_atomic, Localizer};
 use cael_core::metrics::sample_memory_metrics;
 use cael_core::single_instance;
@@ -13,6 +15,7 @@ use cael_core::windows_assoc;
 use cael_shell::appearance::{apply_window_appearance, effective_theme_str, ThemeMode};
 use cael_shell::config_store::{load_from, DebouncedConfigWriter};
 use cael_shell::dialog::{AppDialogSpec, PendingDialogGuard};
+use cael_shell::protocol::{build_asset_response, resolve_cael_asset};
 #[cfg(target_os = "windows")]
 use cael_shell::webview::build_webview2_browser_args;
 use cael_shell::webview::{
@@ -22,7 +25,6 @@ use cael_shell::webview::{
 use cael_shell::window::{
     build_zero_flash_window, toggle_always_on_top, window_hwnd, ZeroFlashWindowOptions,
 };
-use cael_ui::get_asset;
 use caeldir::config::{
     AppConfig, MAX_TREEMAP_TILES, MAX_ZOOM_PERCENT, MIN_TREEMAP_TILES, MIN_ZOOM_PERCENT,
 };
@@ -456,6 +458,9 @@ fn main() {
     let (mut localizer, _initial_i18n_payload) = load_runtime_i18n(&cfg.language);
     let shared_language = Arc::new(Mutex::new(cfg.language.clone()));
     let proto_language = Arc::clone(&shared_language);
+    let user_fonts = Arc::new(UserFontStore::new());
+    user_fonts.reload(&META.fonts_dir(), &AppMeta::shared_fonts_dir());
+    let proto_user_fonts = Arc::clone(&user_fonts);
     let initial_folder_arg = cli.initial_folder.clone();
     let is_registered_boot = windows_assoc::is_registered(&META);
     let ipc_proxy = proxy.clone();
@@ -466,8 +471,8 @@ fn main() {
         .with_devtools(launch_opts.devtools)
         .with_custom_protocol(META.slug.to_string(), move |_id, request| {
             let path = request.uri().path();
-            if let Some(asset) = get_asset(path) {
-                return build_http_response(StatusCode::OK, asset.mime, asset.bytes.to_vec());
+            if let Some(asset) = resolve_cael_asset(path, Some(&proto_user_fonts)) {
+                return build_asset_response(200, asset.mime, asset.bytes);
             }
             match path {
                 "/" | "/index.html" => {
@@ -481,6 +486,7 @@ fn main() {
                     let (proto_loc, proto_i18n) = load_runtime_i18n(&current_lang);
                     let mut cfg_snapshot = initial_cfg_snapshot.clone();
                     cfg_snapshot.language = current_lang;
+                    let user_fonts_snap = proto_user_fonts.snapshot();
                     let html = build_index_html(
                         &cfg_snapshot,
                         windows_assoc::is_system_dark_mode(),
@@ -488,6 +494,7 @@ fn main() {
                         is_registered_boot,
                         &proto_loc,
                         proto_i18n,
+                        &user_fonts_snap,
                     );
                     build_http_response(
                         StatusCode::OK,
@@ -698,6 +705,9 @@ fn main() {
                     AppEvent::UpdateChecked(result) => {
                         push_msg(wv, &ServerMessage::UpdateResult { result: &result });
                     }
+                    AppEvent::FontsListed(fonts) => {
+                        push_msg(wv, &ServerMessage::FontsListed { fonts });
+                    }
                     AppEvent::Ipc(req) => match req {
                         IpcRequest::Ready => {
                             if let Some(folder) = cli.initial_folder.clone() {
@@ -902,6 +912,16 @@ fn main() {
                                         reapply_theme = true;
                                     }
                                 }
+                                "ui_font" => {
+                                    if let Some(s) = value.as_str() {
+                                        cfg.ui_font = sanitize_font_pref(s);
+                                    }
+                                }
+                                "mono_font" => {
+                                    if let Some(s) = value.as_str() {
+                                        cfg.mono_font = sanitize_font_pref(s);
+                                    }
+                                }
                                 "boost_contrast" => {
                                     if let Some(b) = value.as_bool() {
                                         cfg.boost_contrast = b;
@@ -965,6 +985,8 @@ fn main() {
                             cfg_writer.schedule(move |c| {
                                 c.theme_mode = snapshot.theme_mode;
                                 c.color_theme = snapshot.color_theme;
+                                c.ui_font = snapshot.ui_font;
+                                c.mono_font = snapshot.mono_font;
                                 c.boost_contrast = snapshot.boost_contrast;
                                 c.backdrop_blur = snapshot.backdrop_blur;
                                 c.match_titlebar_color = snapshot.match_titlebar_color;
@@ -1036,6 +1058,50 @@ fn main() {
                                         .to_string(),
                                 },
                             );
+                        }
+                        IpcRequest::ListFonts => {
+                            let p = proxy.clone();
+                            let _ = std::thread::Builder::new()
+                                .name("caeldir-fonts".to_string())
+                                .spawn(move || {
+                                    let fonts = list_system_fonts();
+                                    let _ = p.send_event(AppEvent::FontsListed(fonts));
+                                });
+                        }
+                        IpcRequest::ReloadFonts => {
+                            let payload =
+                                user_fonts.reload(&META.fonts_dir(), &AppMeta::shared_fonts_dir());
+                            push_msg(
+                                wv,
+                                &ServerMessage::UserFontsUpdated {
+                                    user_fonts: payload,
+                                },
+                            );
+                            push_msg(
+                                wv,
+                                &ServerMessage::Toast {
+                                    message: localizer.t("common.prefs.font.reloaded").to_string(),
+                                },
+                            );
+                        }
+                        IpcRequest::OpenFontsFolder => {
+                            let dir = META.fonts_dir();
+                            let open_res = cael_core::util::ensure_safe_dir(&dir)
+                                .and_then(|()| windows_assoc::open_folder(&dir));
+                            if let Err(err) = open_res {
+                                push_msg(
+                                    wv,
+                                    &ServerMessage::Dialog {
+                                        spec: AppDialogSpec::notice_i18n(
+                                            &localizer,
+                                            "warning",
+                                            localizer.t("common.dialog.notice_title"),
+                                            err,
+                                            None,
+                                        ),
+                                    },
+                                );
+                            }
                         }
                         IpcRequest::SetLanguage { language } => {
                             let next_lang = sanitize_config_language(&language);

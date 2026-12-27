@@ -90,6 +90,7 @@ Place custom `<tag>.json` catalogs (named by canonical BCP 47 tag, e.g. `fr.json
 
 - Settings & recent paths: `%APPDATA%\Cael\CaelDIR\config.toml` (Windows) / `~/.config/cael/caeldir/config.toml` (Linux)
 - Custom themes & CSS overrides: `%APPDATA%\Cael\CaelDIR\themes\*.css` and `custom.css` (Windows) / `~/.config/cael/caeldir/themes/*.css` and `custom.css` (Linux)
+- Drop-in custom fonts (`.woff2`, `.ttf`, `.otf`): `%APPDATA%\Cael\CaelDIR\fonts\` and shared `%APPDATA%\Cael\fonts\` (Windows) / `~/.config/cael/caeldir/fonts/` and shared `~/.config/cael/fonts/` (Linux)
 - Drop-in locale catalogs: `%APPDATA%\Cael\CaelDIR\locales\*.json` and shared `%APPDATA%\Cael\locales\*.json` (Windows) / `~/.config/cael/caeldir/locales/*.json` and shared `~/.config/cael/locales/*.json` (Linux)
 - WebView profile cache: `%LOCALAPPDATA%\Cael\CaelDIR\WebView2` (Windows) / `~/.local/share/cael/caeldir/WebKit` (Linux)
 
@@ -142,4 +143,4 @@ All accounts with commit, review, or signing-approval privileges enforce two-fac
 
 ## License
 
-MIT License — see [LICENSE](LICENSE).
+MIT License — see [LICENSE](LICENSE). Third-party font and crate attributions — see [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).

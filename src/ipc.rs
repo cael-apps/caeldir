@@ -1,4 +1,5 @@
 use crate::scanner::{DirListing, ScanError, ScanStats, SortColumn, SortDirection};
+use cael_core::fonts::{SystemFonts, UserFontsPayload};
 use cael_core::i18n::I18nBootPayload;
 use cael_core::metrics::MemoryMetrics;
 use cael_core::updater::UpdateCheckResult;
@@ -54,6 +55,9 @@ pub enum IpcRequest {
     OpenThemesDir,
     OpenCustomCss,
     ReloadThemes,
+    ListFonts,
+    ReloadFonts,
+    OpenFontsFolder,
     SetLanguage {
         language: String,
     },
@@ -97,6 +101,7 @@ pub enum AppEvent {
         result: Result<Box<crate::scanner::DirTree>, ScanError>,
     },
     UpdateChecked(UpdateCheckResult),
+    FontsListed(SystemFonts),
     SystemThemeChanged,
 }
 
@@ -146,6 +151,12 @@ pub enum ServerMessage<'a> {
     ThemesReloaded {
         themes: Vec<cael_core::themes::ThemeInfo>,
         css: &'a str,
+    },
+    FontsListed {
+        fonts: SystemFonts,
+    },
+    UserFontsUpdated {
+        user_fonts: UserFontsPayload,
     },
     RecentUpdated {
         items: Vec<RecentItemMsg>,
@@ -218,5 +229,21 @@ mod tests {
             Some(IpcRequest::ExportLocaleTemplate { mode }) => assert_eq!(mode, "english"),
             other => panic!("expected ExportLocaleTemplate, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn test_parse_font_ipc_requests() {
+        assert!(matches!(
+            parse_ipc_request(r#"{"action":"list_fonts"}"#),
+            Some(IpcRequest::ListFonts)
+        ));
+        assert!(matches!(
+            parse_ipc_request(r#"{"action":"reload_fonts"}"#),
+            Some(IpcRequest::ReloadFonts)
+        ));
+        assert!(matches!(
+            parse_ipc_request(r#"{"action":"open_fonts_folder"}"#),
+            Some(IpcRequest::OpenFontsFolder)
+        ));
     }
 }

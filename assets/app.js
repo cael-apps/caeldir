@@ -25,6 +25,8 @@
     config: {
       theme_mode: "system",
       color_theme: "default",
+      ui_font: "default",
+      mono_font: "default",
       boost_contrast: false,
       backdrop_blur: false,
       match_titlebar_color: true,
@@ -73,6 +75,10 @@
     scrollEndTimer: 0,
     scrollRaf: 0,
     pendingFocusNodeId: null,
+    systemFonts: null,
+    loadingSystemFonts: false,
+    userFonts: boot.user_fonts || { generation: 0, families: [], faces: [], warnings: [] },
+    activeFontPrefsApi: null,
   };
 
   function postIpc(action, payload = {}) {
@@ -1595,6 +1601,23 @@
           actions.appendChild(openCss);
           actions.appendChild(reloadThemes);
           panel.appendChild(actions);
+
+          if (!state.systemFonts && !state.loadingSystemFonts) {
+            state.loadingSystemFonts = true;
+            postIpc("list_fonts", {});
+          }
+          state.activeFontPrefsApi = UI.buildFontPrefsSection({
+            uiFont: state.config.ui_font,
+            monoFont: state.config.mono_font,
+            systemFonts: state.systemFonts,
+            userFonts: state.userFonts,
+            loadingSystemFonts: state.loadingSystemFonts,
+            onUiFontChange: (value) => postIpc("set_pref", { key: "ui_font", value }),
+            onMonoFontChange: (value) => postIpc("set_pref", { key: "mono_font", value }),
+            onOpenFontsFolder: () => postIpc("open_fonts_folder", {}),
+            onReloadFonts: () => postIpc("reload_fonts", {}),
+          });
+          panel.appendChild(state.activeFontPrefsApi.element);
         },
       },
       UI.buildLanguagePrefsCategory({
@@ -1724,6 +1747,9 @@
       activeTab: typeof activeTab === "string" ? activeTab : undefined,
       preserveFocus: typeof preserveFocus === "boolean" ? preserveFocus : false,
       categories,
+      onClose: () => {
+        state.activeFontPrefsApi = null;
+      },
     });
   }
 
@@ -2025,9 +2051,36 @@
       case "config_updated":
         if (msg.config) {
           state.config = { ...state.config, ...msg.config };
+          UI.applyFontPreferences({
+            uiFont: state.config.ui_font,
+            monoFont: state.config.mono_font,
+          });
+          state.activeFontPrefsApi?.updateLists({
+            uiFont: state.config.ui_font,
+            monoFont: state.config.mono_font,
+          });
           applyZoomScale();
           syncRamTimer();
           renderToolbar();
+        }
+        break;
+      case "fonts_listed":
+        if (msg.fonts) {
+          state.systemFonts = msg.fonts;
+          state.loadingSystemFonts = false;
+          state.activeFontPrefsApi?.updateLists({
+            systemFonts: state.systemFonts,
+            loadingSystemFonts: false,
+          });
+        }
+        break;
+      case "user_fonts_updated":
+        if (msg.user_fonts) {
+          state.userFonts = msg.user_fonts;
+          UI.syncUserFontFaces(state.userFonts.faces);
+          state.activeFontPrefsApi?.updateLists({
+            userFonts: state.userFonts,
+          });
         }
         break;
       case "update_result":
@@ -2310,6 +2363,11 @@
     });
   }
 
+  UI.syncUserFontFaces(state.userFonts.faces);
+  UI.applyFontPreferences({
+    uiFont: state.config.ui_font,
+    monoFont: state.config.mono_font,
+  });
   applyZoomScale();
   applyDynamicDomI18n();
   renderFilterMinSizeOptions();
