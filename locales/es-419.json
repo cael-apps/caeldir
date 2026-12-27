@@ -1,0 +1,17 @@
+{
+  "_meta": {
+    "code": "es-419",
+    "name": "Spanish (Latin America)",
+    "nativeName": "Español (Latinoamérica)",
+    "dir": "ltr",
+    "fallback": "es-ES"
+  },
+  "strings": {
+    "caeldir.cli.unknown_option": "Opción desconocida: {option}\nEjecute con --help para ver el uso.",
+    "caeldir.menu.reveal_file_manager": "Mostrar selección en el administrador de archivos",
+    "caeldir.menu.always_on_top": "Siempre visible",
+    "caeldir.prefs.show_ram_metrics_desc": "Desactivado de forma predeterminada; no se realiza ningún sondeo cuando está desactivado.",
+    "caeldir.palette.placeholder": "Escriba para buscar comandos, temas o extensiones…",
+    "caeldir.palette.cmd_always_on_top": "Alternar siempre visible"
+  }
+}

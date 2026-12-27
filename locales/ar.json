@@ -22,7 +22,7 @@
     "caeldir.a11y.sortable": "قابل للفرز",
     "caeldir.a11y.expand_folder": "توسيع {name}",
     "caeldir.a11y.collapse_folder": "طي {name}",
-    "caeldir.cli.help": "{app} v{version}\n{description}\n\nالاستخدام:\n  {slug} [OPTIONS] [FOLDER]\n\nالخيارات:\n  -h, --help         عرض رسالة المساعدة هذه والخروج\n  -V, --version      عرض معلومات الإصدار والخروج\n  --new-window       فتح نافذة منفصلة بدلًا من إعادة استخدام مثيل موجود\n  --register         تسجيل إدخال تطبيق سطح المكتب\n  --unregister       إزالة إدخال تطبيق سطح المكتب",
+    "caeldir.cli.help": "{app} v{version}\n{description}\n\nالاستخدام:\n  {slug} [الخيارات] [مجلد]\n\nالخيارات:\n  -h, --help         عرض رسالة المساعدة هذه والخروج\n  -V, --version      عرض معلومات الإصدار والخروج\n  --new-window       فتح نافذة منفصلة بدلًا من إعادة استخدام مثيل موجود\n  --register         تسجيل إدخال تطبيق سطح المكتب\n  --unregister       إزالة إدخال تطبيق سطح المكتب",
     "caeldir.cli.registered": "تم تسجيل {app}.",
     "caeldir.cli.unregistered": "تم إلغاء تسجيل {app}.",
     "caeldir.cli.register_failed": "فشل تسجيل {app}: {error}",

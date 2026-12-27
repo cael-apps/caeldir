@@ -22,7 +22,7 @@
     "caeldir.a11y.sortable": "並べ替え可能",
     "caeldir.a11y.expand_folder": "{name} を展開",
     "caeldir.a11y.collapse_folder": "{name} を折りたたむ",
-    "caeldir.cli.help": "{app} v{version}\n{description}\n\n使用方法:\n  {slug} [OPTIONS] [FOLDER]\n\nオプション:\n  -h, --help         このヘルプを表示して終了\n  -V, --version      バージョン情報を表示して終了\n  --new-window       既存のウィンドウを再利用せず新しいウィンドウを開く\n  --register         デスクトップアプリ登録を追加\n  --unregister       デスクトップアプリ登録を削除",
+    "caeldir.cli.help": "{app} v{version}\n{description}\n\n使用方法:\n  {slug} [オプション] [フォルダー]\n\nオプション:\n  -h, --help         このヘルプを表示して終了\n  -V, --version      バージョン情報を表示して終了\n  --new-window       既存のウィンドウを再利用せず新しいウィンドウを開く\n  --register         デスクトップアプリ登録を追加\n  --unregister       デスクトップアプリ登録を削除",
     "caeldir.cli.registered": "{app} を登録しました。",
     "caeldir.cli.unregistered": "{app} の登録を解除しました。",
     "caeldir.cli.register_failed": "{app} の登録に失敗しました: {error}",

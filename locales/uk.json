@@ -22,7 +22,7 @@
     "caeldir.a11y.sortable": "Можна сортувати",
     "caeldir.a11y.expand_folder": "Розгорнути {name}",
     "caeldir.a11y.collapse_folder": "Згорнути {name}",
-    "caeldir.cli.help": "{app} v{version}\n{description}\n\nВИКОРИСТАННЯ:\n  {slug} [OPTIONS] [FOLDER]\n\nПАРАМЕТРИ:\n  -h, --help         Показати цю довідку й вийти\n  -V, --version      Показати інформацію про версію й вийти\n  --new-window       Відкрити окреме вікно замість повторного використання наявного\n  --register         Зареєструвати запис застосунку в системі\n  --unregister       Видалити запис застосунку із системи",
+    "caeldir.cli.help": "{app} v{version}\n{description}\n\nВИКОРИСТАННЯ:\n  {slug} [ПАРАМЕТРИ] [ТЕКА]\n\nПАРАМЕТРИ:\n  -h, --help         Показати цю довідку й вийти\n  -V, --version      Показати інформацію про версію й вийти\n  --new-window       Відкрити окреме вікно замість повторного використання наявного\n  --register         Зареєструвати запис застосунку в системі\n  --unregister       Видалити запис застосунку із системи",
     "caeldir.cli.registered": "Зареєстровано {app}.",
     "caeldir.cli.unregistered": "Скасовано реєстрацію {app}.",
     "caeldir.cli.register_failed": "Не вдалося зареєструвати {app}: {error}",

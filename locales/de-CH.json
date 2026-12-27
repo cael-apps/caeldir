@@ -1,0 +1,19 @@
+{
+  "_meta": {
+    "code": "de-CH",
+    "name": "German (Switzerland)",
+    "nativeName": "Deutsch (Schweiz)",
+    "dir": "ltr",
+    "fallback": "de-DE"
+  },
+  "strings": {
+    "caeldir.menu.zoom_in": "Vergrössern",
+    "caeldir.toolbar.rescan_title": "Neu scannen (Ctrl+R / F5)",
+    "caeldir.toolbar.filter_items_title": "Einträge filtern (Ctrl+F)",
+    "caeldir.filter.min_size_label": "Mindestgrösse",
+    "caeldir.filter.any_size": "Beliebige Grösse",
+    "caeldir.treemap.title": "Grössenkarte",
+    "caeldir.table.col_size": "Grösse",
+    "caeldir.prefs.show_ram_metrics_desc": "Standardmässig deaktiviert; bei Deaktivierung erfolgt keine Abfrage."
+  }
+}

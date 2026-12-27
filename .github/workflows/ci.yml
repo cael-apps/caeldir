@@ -115,7 +115,7 @@ jobs:
         if: steps.cargo_check.outputs.has_biome == 'true'
         uses: biomejs/setup-biome@v2
         with:
-          version: "2.6.10"
+          version: "2.6.12"
 
       - name: Lint frontend assets with Biome
         if: steps.cargo_check.outputs.has_biome == 'true'
