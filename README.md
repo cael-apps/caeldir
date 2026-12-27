@@ -11,6 +11,7 @@ Inspect folder sizes, deeply nested directory trees, and disk usage distribution
 - **Safe Tree Traversal:** Parallel confined scanner with strict `symlink_metadata` + Windows reparse-tag boundary enforcement so symlink loops (`a -> b -> a`), directory junctions, and root-escape links (`escape -> ../..`) are recorded as skipped links and never traversed.
 - **Interactive Visualization & Breakdown:** Normalized squarified treemap synchronized with a sortable directory table, breadcrumb navigation, extension breakdown sidebar, and filter bar (name, extension, minimum size).
 - **Calm, Accessible Desktop UI:** Light, Dark, and OS-synced themes across 12 built-in WCAG 2.1 AA palettes, keyboard-first navigation, Boost UI Contrast, and full Forced Colors support.
+- **Built-In Localization & RTL Support:** Powered by `cael-kit` `v0.3.0` with 5 embedded seed locales (`en-US`, `en-GB`, `ar` RTL, `uk`, `ja`), OS locale auto-detection, live language switching without restarting, and drop-in user translation catalogs.
 
 ## Keyboard Shortcuts
 
@@ -68,10 +69,28 @@ caeldir /path/to/folder
 - `--new-window` — Open a separate window instead of forwarding to an existing instance
 - `--register` / `--unregister` — Register or remove the desktop application entry
 
+### Localization & Custom Translations
+
+CaelDIR embeds 5 seed locales built on `cael-kit` `v0.3.0`:
+
+- `en-US` — English (US, default base catalog)
+- `en-GB` — English (UK, sparse regional delta)
+- `ar` — Arabic (full RTL layout mirroring and 6-form CLDR plurals)
+- `uk` — Ukrainian (4-form CLDR plurals)
+- `ja` — Japanese
+
+Open **Preferences → Language** (`Ctrl+,`) to switch languages live without restarting (or leave **System Default** active to follow your OS locale), inspect any catalog load warnings, reload drop-in files, open your locales folder, or export a JSON template (`caeldir-en-US.json` or the active locale) as a starting point for a custom translation.
+
+Place custom `<tag>.json` catalogs (named by canonical BCP 47 tag, e.g. `fr.json`) in either drop-in folder:
+
+- **App-specific:** `%APPDATA%\Cael\CaelDIR\locales\` (Windows) / `~/.config/cael/caeldir/locales/` (Linux)
+- **Shared publisher (all CaelApps):** `%APPDATA%\Cael\locales\` (Windows) / `~/.config/cael/locales/` (Linux)
+
 ### Data Locations
 
 - Settings & recent paths: `%APPDATA%\Cael\CaelDIR\config.toml` (Windows) / `~/.config/cael/caeldir/config.toml` (Linux)
 - Custom themes & CSS overrides: `%APPDATA%\Cael\CaelDIR\themes\*.css` and `custom.css` (Windows) / `~/.config/cael/caeldir/themes/*.css` and `custom.css` (Linux)
+- Drop-in locale catalogs: `%APPDATA%\Cael\CaelDIR\locales\*.json` and shared `%APPDATA%\Cael\locales\*.json` (Windows) / `~/.config/cael/caeldir/locales/*.json` and shared `~/.config/cael/locales/*.json` (Linux)
 - WebView profile cache: `%LOCALAPPDATA%\Cael\CaelDIR\WebView2` (Windows) / `~/.local/share/cael/caeldir/WebKit` (Linux)
 
 ## Building from Source
