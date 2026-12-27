@@ -411,9 +411,24 @@ fn test_html_shell_csp_nonce_and_breakout_escaping() {
     assert!(csp.contains("default-src 'none';"));
 
     let cfg = AppConfig::default();
+    let (localizer, i18n_payload) = caeldir::i18n::load_runtime_i18n("en-US");
     let hostile_folder = "C:\\tmp\\\u{202E}bad</script><script>alert(1)</script>";
-    let html1 = build_index_html(&cfg, false, Some(hostile_folder), false);
-    let html2 = build_index_html(&cfg, true, Some(hostile_folder), false);
+    let html1 = build_index_html(
+        &cfg,
+        false,
+        Some(hostile_folder),
+        false,
+        &localizer,
+        i18n_payload.clone(),
+    );
+    let html2 = build_index_html(
+        &cfg,
+        true,
+        Some(hostile_folder),
+        false,
+        &localizer,
+        i18n_payload,
+    );
     assert_ne!(html1, html2);
     assert!(!html1.contains("</script><script>alert(1)"));
     assert!(!contains_bidi_control(&html1));
@@ -421,12 +436,106 @@ fn test_html_shell_csp_nonce_and_breakout_escaping() {
     assert!(html1.contains("id=\"treemap\""));
     assert!(html1.contains("id=\"sr-announcer\""));
 
+    let i18n_script_pos = html1
+        .find("src=\"/cael/i18n.js\"")
+        .expect("i18n.js script tag");
+    let chrome_script_pos = html1
+        .find("src=\"/cael/chrome.js\"")
+        .expect("chrome.js script tag");
+    assert!(
+        i18n_script_pos < chrome_script_pos,
+        "i18n.js must load strictly before chrome.js"
+    );
+
     let neutralized = neutralize_style_close("/* </style><script>alert(1)</script> */");
     assert!(!neutralized.to_ascii_lowercase().contains("</style"));
 
     let safe_json = safe_json_for_script_tag(&serde_json::json!({ "x": "</script>&\u{2028}" }));
     assert!(!safe_json.contains("</script>"));
     assert!(!safe_json.contains('<'));
+}
+
+#[test]
+fn test_html_shell_arabic_rtl_and_hostile_dropin_escaping() {
+    use cael_core::i18n::{
+        build_boot_payload, build_localizer, parse_and_sanitize_catalog, BUILTIN_COMMON_LOCALES,
+    };
+    use std::collections::BTreeMap;
+
+    let cfg = AppConfig {
+        language: "ar".to_string(),
+        ..Default::default()
+    };
+    let (ar_loc, ar_payload) = caeldir::i18n::load_runtime_i18n("ar");
+    let ar_html = build_index_html(&cfg, false, None, false, &ar_loc, ar_payload);
+    assert!(ar_html.contains("lang=\"ar\" dir=\"rtl\""));
+    assert!(ar_html.contains(&escape_html_text(ar_loc.t("caeldir.a11y.skip_to_contents"))));
+    assert!(ar_html.contains("\"active_locale\":\"ar\""));
+    assert!(ar_html.contains("\"dir\":\"rtl\""));
+    let i18n_pos = ar_html
+        .find("src=\"/cael/i18n.js\"")
+        .expect("i18n.js script tag");
+    let chrome_pos = ar_html
+        .find("src=\"/cael/chrome.js\"")
+        .expect("chrome.js script tag");
+    assert!(i18n_pos < chrome_pos);
+
+    // Hostile drop-in catalog with XSS, </script> breakout, and RLO control.
+    let hostile_json = serde_json::json!({
+        "_meta": {
+            "code": "zz-TEST",
+            "name": "Hostile <script>",
+            "nativeName": "Hostile \u{202E}Test",
+            "dir": "ltr",
+            "fallback": "en-US"
+        },
+        "strings": {
+            "caeldir.a11y.skip_to_contents": "<img src=x onerror=alert(1)></script>\u{202E}skip",
+            "caeldir.empty.choose_folder": "<script>alert(2)</script>\u{202E}open",
+            "caeldir.filter.text_placeholder": "\"><img src=x onerror=alert(3)>\u{202E}",
+            "caeldir.app.description": "</script><img src=x onerror=alert(4)>\u{202E}"
+        }
+    });
+    let cat = parse_and_sanitize_catalog(hostile_json.to_string().as_bytes(), "zz-TEST")
+        .expect("parse hostile drop-in");
+    let cat_code = cat.meta.code.clone();
+    let mut app_dropins = BTreeMap::new();
+    app_dropins.insert(cat_code.clone(), cat);
+    let empty = BTreeMap::new();
+    let (hostile_loc, _) = build_localizer(
+        &cat_code,
+        "en-US",
+        &[],
+        BUILTIN_COMMON_LOCALES,
+        &app_dropins,
+        &empty,
+    );
+    assert_eq!(hostile_loc.active_locale(), cat_code);
+    let hostile_payload = build_boot_payload(
+        &caeldir::META,
+        &cat_code,
+        "en-US",
+        &[],
+        BUILTIN_COMMON_LOCALES,
+        &app_dropins,
+        &empty,
+        Vec::new(),
+    );
+    let hostile_html = build_index_html(&cfg, false, None, false, &hostile_loc, hostile_payload);
+    assert!(!hostile_html.contains("<img src=x onerror="));
+    assert!(!hostile_html.contains("<script>alert(2)</script>"));
+    assert!(!hostile_html.contains('\u{202E}'));
+    assert!(hostile_html.contains("&lt;img src=x onerror=alert(1)&gt;"));
+    assert!(hostile_html.contains("&lt;/script&gt;"));
+    // Verify no raw </script> appears inside the boot payload script block.
+    let boot_start = hostile_html
+        .find("window.__BOOT__=")
+        .expect("boot payload start");
+    let boot_end = hostile_html[boot_start..]
+        .find(";</script>")
+        .expect("boot payload end");
+    let boot_slice = &hostile_html[boot_start..boot_start + boot_end];
+    assert!(!boot_slice.to_ascii_lowercase().contains("</script"));
 }
 
 #[test]

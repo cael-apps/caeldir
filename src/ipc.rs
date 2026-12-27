@@ -1,4 +1,5 @@
 use crate::scanner::{DirListing, ScanError, ScanStats, SortColumn, SortDirection};
+use cael_core::i18n::I18nBootPayload;
 use cael_core::metrics::MemoryMetrics;
 use cael_core::updater::UpdateCheckResult;
 use cael_shell::csp::safe_json_for_script_tag;
@@ -53,6 +54,14 @@ pub enum IpcRequest {
     OpenThemesDir,
     OpenCustomCss,
     ReloadThemes,
+    SetLanguage {
+        language: String,
+    },
+    ReloadLocales,
+    OpenLocalesFolder,
+    ExportLocaleTemplate {
+        mode: String,
+    },
     ToggleAlwaysOnTop,
     ToggleFullscreen,
     CheckUpdates,
@@ -115,7 +124,7 @@ pub enum ServerMessage<'a> {
     },
     ScanError {
         scan_gen: u64,
-        headline: &'static str,
+        headline: String,
         detail: String,
     },
     DirListing {
@@ -143,6 +152,9 @@ pub enum ServerMessage<'a> {
     },
     ConfigUpdated {
         config: &'a crate::config::AppConfig,
+    },
+    I18nUpdated {
+        i18n: I18nBootPayload,
     },
     UpdateResult {
         result: &'a UpdateCheckResult,
@@ -186,5 +198,25 @@ mod tests {
             parse_ipc_request(r#"{"action":"ready"}"#),
             Some(IpcRequest::Ready)
         ));
+    }
+
+    #[test]
+    fn test_parse_i18n_ipc_requests() {
+        match parse_ipc_request(r#"{"action":"set_language","language":"ar"}"#) {
+            Some(IpcRequest::SetLanguage { language }) => assert_eq!(language, "ar"),
+            other => panic!("expected SetLanguage, got {other:?}"),
+        }
+        assert!(matches!(
+            parse_ipc_request(r#"{"action":"reload_locales"}"#),
+            Some(IpcRequest::ReloadLocales)
+        ));
+        assert!(matches!(
+            parse_ipc_request(r#"{"action":"open_locales_folder"}"#),
+            Some(IpcRequest::OpenLocalesFolder)
+        ));
+        match parse_ipc_request(r#"{"action":"export_locale_template","mode":"english"}"#) {
+            Some(IpcRequest::ExportLocaleTemplate { mode }) => assert_eq!(mode, "english"),
+            other => panic!("expected ExportLocaleTemplate, got {other:?}"),
+        }
     }
 }

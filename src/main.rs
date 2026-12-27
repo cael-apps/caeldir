@@ -1,10 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use cael_core::i18n::{sanitize_config_language, write_exported_locale_atomic, Localizer};
 use cael_core::metrics::sample_memory_metrics;
 use cael_core::single_instance;
 use cael_core::themes::{list_themes, sanitize_theme_id};
 use cael_core::updater::check_for_updates;
-use cael_core::util::strip_bidi_controls;
+use cael_core::util::{
+    has_ntfs_ads_colon, is_symlink_or_reparse_path, is_unc_or_device_path_str, strip_bidi_controls,
+};
 use cael_core::windows_assoc;
 use cael_shell::appearance::{apply_window_appearance, effective_theme_str, ThemeMode};
 use cael_shell::config_store::{load_from, DebouncedConfigWriter};
@@ -23,17 +26,19 @@ use caeldir::config::{
     AppConfig, MAX_TREEMAP_TILES, MAX_ZOOM_PERCENT, MIN_TREEMAP_TILES, MIN_ZOOM_PERCENT,
 };
 use caeldir::html::{build_index_html, render_theme_style_payload};
+use caeldir::i18n::{build_export_locale_json, load_runtime_i18n};
 use caeldir::ipc::{
     build_push_script, parse_ipc_request, AppEvent, IpcRequest, RecentItemMsg, ServerMessage,
 };
 use caeldir::scanner::{
-    scan_directory_with_progress, validate_scan_root, DirQuery, DirTree, SortColumn, SortDirection,
+    scan_directory_with_progress, validate_scan_root, DirQuery, DirTree, ScanError, SortColumn,
+    SortDirection,
 };
 use caeldir::{APP_VERSION, META};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tao::event::{Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::window::Fullscreen;
@@ -54,17 +59,19 @@ enum PendingDialogKind {
     ExternalLink(String),
 }
 
-fn print_help() {
+fn print_help(localizer: &Localizer) {
+    let description = localizer.t("caeldir.app.description");
     println!(
-        "{} v{}\n{}\n\n\
-         USAGE:\n  {} [OPTIONS] [FOLDER]\n\n\
-         OPTIONS:\n\
-         \x20 -h, --help         Show this help message and exit\n\
-         \x20 -V, --version      Show version information and exit\n\
-         \x20 --new-window       Open a separate window instead of reusing an existing instance\n\
-         \x20 --register         Register desktop application entry\n\
-         \x20 --unregister       Remove desktop application entry",
-        META.display_name, APP_VERSION, META.description, META.slug
+        "{}",
+        localizer.t_fmt(
+            "caeldir.cli.help",
+            &[
+                ("app", META.display_name),
+                ("version", APP_VERSION),
+                ("description", description),
+                ("slug", META.slug),
+            ],
+        )
     );
 }
 
@@ -75,7 +82,8 @@ fn parse_cli_args() -> Option<CliArgs> {
         let s = arg.to_string_lossy();
         match s.as_ref() {
             "-h" | "--help" => {
-                print_help();
+                let (loc, _) = load_runtime_i18n("system");
+                print_help(&loc);
                 std::process::exit(0);
             }
             "-V" | "--version" => {
@@ -83,26 +91,50 @@ fn parse_cli_args() -> Option<CliArgs> {
                 std::process::exit(0);
             }
             "--register" => {
+                let (loc, _) = load_runtime_i18n("system");
                 if let Err(e) = windows_assoc::register(&META) {
-                    eprintln!("Failed to register {}: {e}", META.display_name);
+                    eprintln!(
+                        "{}",
+                        loc.t_fmt(
+                            "caeldir.cli.register_failed",
+                            &[("app", META.display_name), ("error", e.as_str())],
+                        )
+                    );
                     std::process::exit(1);
                 }
-                println!("Registered {}.", META.display_name);
+                println!(
+                    "{}",
+                    loc.t_fmt("caeldir.cli.registered", &[("app", META.display_name)])
+                );
                 std::process::exit(0);
             }
             "--unregister" => {
+                let (loc, _) = load_runtime_i18n("system");
                 if let Err(e) = windows_assoc::unregister(&META) {
-                    eprintln!("Failed to unregister {}: {e}", META.display_name);
+                    eprintln!(
+                        "{}",
+                        loc.t_fmt(
+                            "caeldir.cli.unregister_failed",
+                            &[("app", META.display_name), ("error", e.as_str())],
+                        )
+                    );
                     std::process::exit(1);
                 }
-                println!("Unregistered {}.", META.display_name);
+                println!(
+                    "{}",
+                    loc.t_fmt("caeldir.cli.unregistered", &[("app", META.display_name)])
+                );
                 std::process::exit(0);
             }
             "--new-window" => {
                 new_window = true;
             }
             other if other.starts_with('-') && initial_folder.is_none() => {
-                eprintln!("Unknown option: {other}\nRun with --help for usage.");
+                let (loc, _) = load_runtime_i18n("system");
+                eprintln!(
+                    "{}",
+                    loc.t_fmt("caeldir.cli.unknown_option", &[("option", other)])
+                );
                 std::process::exit(2);
             }
             _ => {
@@ -116,6 +148,36 @@ fn parse_cli_args() -> Option<CliArgs> {
         new_window,
         initial_folder,
     })
+}
+
+fn scan_error_headline(localizer: &Localizer, err: &ScanError) -> String {
+    let key = match err {
+        ScanError::InvalidRoot(_) => "caeldir.scan.err_invalid_root",
+        ScanError::NotADirectory(_) => "caeldir.scan.err_not_a_directory",
+        ScanError::SymlinkRoot(_) => "caeldir.scan.err_symlink_root",
+        ScanError::Io(_) => "caeldir.scan.err_io",
+        ScanError::Cancelled => "caeldir.scan.err_cancelled",
+    };
+    localizer.t(key).to_string()
+}
+
+fn ensure_safe_dir(dir: &Path) -> Result<(), String> {
+    let raw = dir.to_string_lossy();
+    if is_unc_or_device_path_str(&raw) || has_ntfs_ads_colon(dir) {
+        return Err("Invalid directory path".to_string());
+    }
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) => {
+            if is_symlink_or_reparse_path(dir, &meta) || !meta.file_type().is_dir() {
+                return Err("Invalid directory path".to_string());
+            }
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir_all(dir).map_err(|err| err.to_string())
+        }
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 fn is_allowed_protocol_navigation(url: &str) -> bool {
@@ -227,6 +289,7 @@ fn start_scan(
     window: &tao::window::Window,
     cfg: &mut AppConfig,
     cfg_writer: &DebouncedConfigWriter<AppConfig>,
+    localizer: &Localizer,
     last_requested_root: &mut Option<PathBuf>,
     active_tree: &mut Option<Arc<DirTree>>,
     active_tree_gen: &mut u64,
@@ -284,7 +347,7 @@ fn start_scan(
                 webview,
                 &ServerMessage::ScanError {
                     scan_gen: my_gen,
-                    headline: err.headline(),
+                    headline: scan_error_headline(localizer, &err),
                     detail: err.detail(),
                 },
             );
@@ -363,6 +426,9 @@ fn main() {
     let (mut web_context, mut ephemeral_guard) = prepare_web_context(&META, &launch_opts);
 
     let initial_cfg_snapshot = cfg.clone();
+    let (mut localizer, _initial_i18n_payload) = load_runtime_i18n(&cfg.language);
+    let shared_language = Arc::new(Mutex::new(cfg.language.clone()));
+    let proto_language = Arc::clone(&shared_language);
     let initial_folder_arg = cli.initial_folder.clone();
     let is_registered_boot = windows_assoc::is_registered(&META);
     let ipc_proxy = proxy.clone();
@@ -381,11 +447,20 @@ fn main() {
                     let initial_disp = initial_folder_arg
                         .as_deref()
                         .map(|p| p.to_string_lossy().into_owned());
+                    let current_lang = proto_language
+                        .lock()
+                        .map(|g| g.clone())
+                        .unwrap_or_else(|_| initial_cfg_snapshot.language.clone());
+                    let (proto_loc, proto_i18n) = load_runtime_i18n(&current_lang);
+                    let mut cfg_snapshot = initial_cfg_snapshot.clone();
+                    cfg_snapshot.language = current_lang;
                     let html = build_index_html(
-                        &initial_cfg_snapshot,
+                        &cfg_snapshot,
                         windows_assoc::is_system_dark_mode(),
                         initial_disp.as_deref(),
                         is_registered_boot,
+                        &proto_loc,
+                        proto_i18n,
                     );
                     build_http_response(
                         StatusCode::OK,
@@ -526,6 +601,7 @@ fn main() {
                                 &window,
                                 &mut cfg,
                                 &cfg_writer,
+                                &localizer,
                                 &mut last_requested_root,
                                 &mut active_tree,
                                 &mut active_tree_gen,
@@ -585,7 +661,7 @@ fn main() {
                                     wv,
                                     &ServerMessage::ScanError {
                                         scan_gen,
-                                        headline: err.headline(),
+                                        headline: scan_error_headline(&localizer, &err),
                                         detail: err.detail(),
                                     },
                                 );
@@ -607,6 +683,7 @@ fn main() {
                                         &window,
                                         &mut cfg,
                                         &cfg_writer,
+                                        &localizer,
                                         &mut last_requested_root,
                                         &mut active_tree,
                                         &mut active_tree_gen,
@@ -616,7 +693,7 @@ fn main() {
                         }
                         IpcRequest::ChooseFolder => {
                             if let Some(folder) = rfd::FileDialog::new()
-                                .set_title("Choose Folder to Analyze")
+                                .set_title(localizer.t("caeldir.dialog.choose_folder_title"))
                                 .pick_folder()
                             {
                                 nav_version = nav_version.wrapping_add(1);
@@ -629,6 +706,7 @@ fn main() {
                                     &window,
                                     &mut cfg,
                                     &cfg_writer,
+                                    &localizer,
                                     &mut last_requested_root,
                                     &mut active_tree,
                                     &mut active_tree_gen,
@@ -646,6 +724,7 @@ fn main() {
                                 &window,
                                 &mut cfg,
                                 &cfg_writer,
+                                &localizer,
                                 &mut last_requested_root,
                                 &mut active_tree,
                                 &mut active_tree_gen,
@@ -661,6 +740,7 @@ fn main() {
                                     &window,
                                     &mut cfg,
                                     &cfg_writer,
+                                    &localizer,
                                     &mut last_requested_root,
                                     &mut active_tree,
                                     &mut active_tree_gen,
@@ -730,9 +810,12 @@ fn main() {
                                             push_msg(
                                                 wv,
                                                 &ServerMessage::Dialog {
-                                                    spec: AppDialogSpec::notice(
+                                                    spec: AppDialogSpec::notice_i18n(
+                                                        &localizer,
                                                         "warning",
-                                                        "Unable to Reveal Item",
+                                                        localizer.t(
+                                                            "caeldir.dialog.reveal_failed_title",
+                                                        ),
                                                         e,
                                                         None,
                                                     ),
@@ -744,9 +827,11 @@ fn main() {
                                         push_msg(
                                             wv,
                                             &ServerMessage::Dialog {
-                                                spec: AppDialogSpec::notice(
+                                                spec: AppDialogSpec::notice_i18n(
+                                                    &localizer,
                                                     "warning",
-                                                    "Reveal Blocked",
+                                                    localizer
+                                                        .t("caeldir.dialog.reveal_blocked_title"),
                                                     msg,
                                                     None,
                                                 ),
@@ -919,9 +1004,128 @@ fn main() {
                             push_msg(
                                 wv,
                                 &ServerMessage::Toast {
-                                    message: "Themes reloaded.".to_string(),
+                                    message: localizer
+                                        .t("caeldir.toast.themes_reloaded")
+                                        .to_string(),
                                 },
                             );
+                        }
+                        IpcRequest::SetLanguage { language } => {
+                            let next_lang = sanitize_config_language(&language);
+                            cfg.language = next_lang.clone();
+                            if let Ok(mut guard) = shared_language.lock() {
+                                *guard = next_lang.clone();
+                            }
+                            cfg_writer.schedule(move |c| {
+                                c.language = next_lang;
+                            });
+                            let (new_localizer, i18n_payload) = load_runtime_i18n(&cfg.language);
+                            let lang_label = i18n_payload
+                                .available_locales
+                                .iter()
+                                .find(|s| s.code == i18n_payload.active_locale)
+                                .map(|s| s.native_name.clone())
+                                .unwrap_or_else(|| i18n_payload.active_locale.clone());
+                            localizer = new_localizer;
+                            push_msg(wv, &ServerMessage::ConfigUpdated { config: &cfg });
+                            push_msg(wv, &ServerMessage::I18nUpdated { i18n: i18n_payload });
+                            push_msg(
+                                wv,
+                                &ServerMessage::Toast {
+                                    message: localizer.t_fmt(
+                                        "common.prefs.language.changed",
+                                        &[("language", lang_label.as_str())],
+                                    ),
+                                },
+                            );
+                        }
+                        IpcRequest::ReloadLocales => {
+                            let (new_localizer, i18n_payload) = load_runtime_i18n(&cfg.language);
+                            localizer = new_localizer;
+                            push_msg(wv, &ServerMessage::I18nUpdated { i18n: i18n_payload });
+                            push_msg(
+                                wv,
+                                &ServerMessage::Toast {
+                                    message: localizer
+                                        .t("common.prefs.language.reloaded")
+                                        .to_string(),
+                                },
+                            );
+                        }
+                        IpcRequest::OpenLocalesFolder => {
+                            let dir = META.locales_dir();
+                            let open_res = ensure_safe_dir(&dir)
+                                .and_then(|()| windows_assoc::open_folder(&dir));
+                            if let Err(err) = open_res {
+                                push_msg(
+                                    wv,
+                                    &ServerMessage::Dialog {
+                                        spec: AppDialogSpec::notice_i18n(
+                                            &localizer,
+                                            "warning",
+                                            localizer.t("common.dialog.notice_title"),
+                                            err,
+                                            None,
+                                        ),
+                                    },
+                                );
+                            }
+                        }
+                        IpcRequest::ExportLocaleTemplate { mode } => {
+                            match build_export_locale_json(&mode, &cfg.language) {
+                                Ok((suggested, json)) => {
+                                    let dir = META.locales_dir();
+                                    let mut dialog = rfd::FileDialog::new()
+                                        .add_filter("JSON", &["json"])
+                                        .set_file_name(&suggested);
+                                    if ensure_safe_dir(&dir).is_ok() {
+                                        dialog = dialog.set_directory(&dir);
+                                    }
+                                    if let Some(target) = dialog.save_file() {
+                                        match write_exported_locale_atomic(&target, &json) {
+                                            Ok(()) => {
+                                                push_msg(
+                                                    wv,
+                                                    &ServerMessage::Toast {
+                                                        message: strip_bidi_controls(
+                                                            &target.to_string_lossy(),
+                                                        ),
+                                                    },
+                                                );
+                                            }
+                                            Err(err) => {
+                                                push_msg(
+                                                    wv,
+                                                    &ServerMessage::Dialog {
+                                                        spec: AppDialogSpec::notice_i18n(
+                                                            &localizer,
+                                                            "warning",
+                                                            localizer
+                                                                .t("common.dialog.notice_title"),
+                                                            err.to_string(),
+                                                            None,
+                                                        ),
+                                                    },
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                                Err(err) => {
+                                    push_msg(
+                                        wv,
+                                        &ServerMessage::Dialog {
+                                            spec: AppDialogSpec::notice_i18n(
+                                                &localizer,
+                                                "warning",
+                                                localizer.t("common.dialog.notice_title"),
+                                                err,
+                                                None,
+                                            ),
+                                        },
+                                    );
+                                }
+                            }
                         }
                         IpcRequest::ToggleAlwaysOnTop => {
                             let mut cur = cfg.always_on_top;
@@ -972,7 +1176,8 @@ fn main() {
                                 return;
                             }
                             let id = pending_dialogs.alloc_id();
-                            let spec = AppDialogSpec::confirm_external_link(id, &trimmed);
+                            let spec =
+                                AppDialogSpec::confirm_external_link_i18n(&localizer, id, &trimmed);
                             pending_dialogs.set(
                                 id,
                                 nav_version,
