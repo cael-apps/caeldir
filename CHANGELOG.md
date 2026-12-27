@@ -8,14 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- Localization support powered by `cael-kit` `v0.3.0` (`cael-core::i18n` and `cael-ui` `i18n.js`), embedding gzip-compressed catalogs at build time for 5 seed locales: `en-US` (English US), `en-GB` (English UK sparse regional delta), `ar` (Arabic RTL with 6-form CLDR plurals), `uk` (Ukrainian with 4-form CLDR plurals), and `ja` (Japanese).
+- Localization support powered by `cael-kit` `v0.3.1` (`cael-core::i18n` and `cael-ui` `i18n.js`), embedding gzip-compressed catalogs at build time for 5 seed locales: `en-US` (English US), `en-GB` (English UK sparse regional delta), `ar` (Arabic RTL with 6-form CLDR plurals), `uk` (Ukrainian with 4-form CLDR plurals), and `ja` (Japanese).
 - **Preferences → Language** (`Ctrl+,`) with OS locale auto-detection (`language = "system"` in `config.toml`), live language switching and RTL layout updates without restarting, **Reload Locales**, **Open Locales Folder**, and clean JSON template export (`caeldir-en-US.json` or the active locale).
 - Drop-in user locale catalog loading from `%APPDATA%\Cael\CaelDIR\locales\` / `~/.config/cael/caeldir/locales/` and the shared publisher folder `%APPDATA%\Cael\locales\` / `~/.config/cael/locales/`, with strict UTF-8, JSON, BiDi, HTML, and size/count sanitization.
 - Localized CLI `--help`, `--register`/`--unregister`, and unknown-option error output, plus in-app notice/confirmation dialogs.
 - `scripts/ci/check_locales.py` catalog validation (`--self-test` and `--strict locales`) wired into GitHub Actions and Forgejo CI.
 
 ### Changed
-- Upgraded `cael-core`, `cael-shell`, and `cael-ui` dependencies to `cael-kit` `v0.3.0`.
+- Upgraded `cael-core`, `cael-shell`, and `cael-ui` dependencies to `cael-kit` `v0.3.1` (toolbar/tab bar localization, alphabetical Preferences ordering, auto-formatted plural counts, RTL popovers, and `.sb-metrics` LTR isolation).
+- Fixed double-flipped RTL disclosure chevrons and isolated byte-size tokens (`KB`/`MB`/`GB`) in LTR across the table, extensions panel, treemap summary, and status bar.
 
 ## [0.1.0] - 2026-12-25
 

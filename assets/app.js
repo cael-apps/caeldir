@@ -266,6 +266,16 @@
     renderStatusBar();
   }
 
+  function appendIsolatedSizeParts(container, sizeText, trailingText) {
+    container.textContent = "";
+    const sizeBdi = el("bdi", "cael-ltr-isolate", sizeText);
+    sizeBdi.dir = "ltr";
+    container.appendChild(sizeBdi);
+    if (trailingText) {
+      container.appendChild(document.createTextNode(` · ${trailingText}`));
+    }
+  }
+
   function renderStatusBar() {
     const barEl = document.getElementById("status-bar");
     if (!barEl) return;
@@ -316,11 +326,19 @@
     const rightItems = [];
     if (state.stats) {
       const s = state.stats;
-      rightItems.push({
-        id: "sb-counts",
-        text: formatScanStatsLine(s),
-        mono: true,
+      const countsSpan = el("span", "sb-item sb-mono");
+      countsSpan.id = "sb-counts";
+      const filesText = tr("caeldir.count.files", "{count} files", {
+        count: Number(s.scanned_files) || 0,
       });
+      const foldersText = tr("caeldir.count.folders", "{count} folders", {
+        count: Number(s.scanned_dirs) || 0,
+      });
+      countsSpan.appendChild(document.createTextNode(`${filesText} · ${foldersText} · `));
+      const sizeBdi = el("bdi", "cael-ltr-isolate", formatBytes(s.total_bytes));
+      sizeBdi.dir = "ltr";
+      countsSpan.appendChild(sizeBdi);
+      rightItems.push(countsSpan);
       if (s.elapsed_ms > 0) {
         rightItems.push({
           id: "sb-elapsed",
@@ -853,7 +871,9 @@
       );
       nameEl.dir = stat.ext === "" ? "auto" : "ltr";
       top.appendChild(nameEl);
-      top.appendChild(el("span", "ext-bytes", formatBytes(stat.total_bytes)));
+      const extBytesEl = el("bdi", "ext-bytes cael-ltr-isolate", formatBytes(stat.total_bytes));
+      extBytesEl.dir = "ltr";
+      top.appendChild(extBytesEl);
       btn.appendChild(top);
 
       const sub = el("div", "ext-row-sub");
@@ -919,12 +939,15 @@
     container.textContent = "";
     const tiles = listing && Array.isArray(listing.treemap) ? listing.treemap : [];
     if (summary) {
-      summary.textContent = listing
-        ? tr("caeldir.treemap.summary", "{size} · {tiles}", {
-            size: formatBytes(listing.dir_size),
-            tiles: tr("caeldir.count.tiles", "{count} tiles", { count: tiles.length }),
-          })
-        : "";
+      if (listing) {
+        appendIsolatedSizeParts(
+          summary,
+          formatBytes(listing.dir_size),
+          tr("caeldir.count.tiles", "{count} tiles", { count: tiles.length }),
+        );
+      } else {
+        summary.textContent = "";
+      }
     }
     if (!tiles.length) {
       container.appendChild(
@@ -1067,9 +1090,6 @@
         const disc = document.createElement("button");
         disc.type = "button";
         disc.className = "tree-disclosure";
-        if (!row.is_expanded) {
-          disc.classList.add("cael-icon-directional");
-        }
         disc.setAttribute("aria-expanded", row.is_expanded ? "true" : "false");
         disc.setAttribute(
           "aria-label",
@@ -1118,7 +1138,14 @@
       tdName.appendChild(nameInner);
       rowEl.appendChild(tdName);
 
-      const tdSize = el("td", "td-num", row.kind === "skipped_link" ? "—" : formatBytes(row.size));
+      const tdSize = el("td", "td-num");
+      if (row.kind === "skipped_link") {
+        tdSize.textContent = "—";
+      } else {
+        const sizeBdi = el("bdi", "cael-ltr-isolate", formatBytes(row.size));
+        sizeBdi.dir = "ltr";
+        tdSize.appendChild(sizeBdi);
+      }
       rowEl.appendChild(tdSize);
 
       const tdPct = document.createElement("td");
@@ -1428,7 +1455,7 @@
     if (shouldOpen && input) input.focus();
   }
 
-  function openPreferences(activeTab) {
+  function openPreferences(activeTab, preserveFocus) {
     const i18nPayload =
       (I18n && typeof I18n.getPayload === "function" ? I18n.getPayload() : null) || boot.i18n || {};
     const categories = [
@@ -1694,6 +1721,7 @@
     UI.openPrefsModal({
       title: tr("common.prefs.title", "Preferences"),
       activeTab: typeof activeTab === "string" ? activeTab : undefined,
+      preserveFocus: typeof preserveFocus === "boolean" ? preserveFocus : false,
       categories,
     });
   }
@@ -2061,7 +2089,7 @@
             ".prefs-nav-btn[aria-current='page'], .prefs-nav-btn.active",
           );
           const activeTab = activeTabBtn?.getAttribute("data-prefs-tab") || "language";
-          openPreferences(activeTab);
+          openPreferences(activeTab, true);
         }
         break;
       }
