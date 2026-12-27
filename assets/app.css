@@ -230,7 +230,7 @@
 }
 
 .recent-section {
-  text-align: left;
+  text-align: start;
   margin-top: 16px;
   padding-top: 14px;
   border-top: 1px solid var(--border-muted);
@@ -272,7 +272,7 @@
   color: var(--text);
   font-family: var(--code-font);
   font-size: 12px;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   white-space: nowrap;
   overflow: hidden;
@@ -351,6 +351,7 @@
   min-height: 110px;
   background: var(--bg-elevated);
   overflow: hidden;
+  direction: ltr;
 }
 
 .tm-empty {
@@ -377,7 +378,7 @@
   font-family: inherit;
   font-size: 11.5px;
   line-height: 1.25;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   overflow: hidden;
   min-width: 0;
@@ -486,7 +487,7 @@
 .dir-table th {
   padding: 0;
   border-bottom: 1px solid var(--border);
-  text-align: left;
+  text-align: start;
   font-weight: 600;
   color: var(--text-muted);
 }
@@ -680,7 +681,7 @@ th[aria-sort="descending"] .sort-glyph::after {
 }
 
 .td-num {
-  text-align: right;
+  text-align: end;
 }
 
 .pct-cell {
@@ -706,7 +707,7 @@ th[aria-sort="descending"] .sort-glyph::after {
 
 .pct-label {
   flex: 0 0 44px;
-  text-align: right;
+  text-align: end;
   font-size: 11.5px;
   color: var(--text-muted);
 }
@@ -733,7 +734,7 @@ th[aria-sort="descending"] .sort-glyph::after {
   flex: 0 0 248px;
   min-width: 190px;
   max-width: 300px;
-  border-left: 1px solid var(--border);
+  border-inline-start: 1px solid var(--border);
   background: var(--bg-elevated);
   overflow: hidden;
   font-size: calc(12px * var(--zoom-scale, 1));
@@ -765,7 +766,7 @@ th[aria-sort="descending"] .sort-glyph::after {
   color: var(--text);
   font-family: inherit;
   font-size: 12px;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
