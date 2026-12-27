@@ -121,7 +121,7 @@ jobs:
         if: steps.cargo_check.outputs.has_biome == 'true'
         shell: pwsh
         run: |
-          $targets = @("assets/app.js", "assets/app.css", "assets/viewer.js", "assets/viewer.css", "themes") | Where-Object { Test-Path -LiteralPath $_ }
+          $targets = @("assets/app.js", "assets/app.css", "assets/viewer.js", "assets/viewer.css", "themes", "ui-test/mock.js") | Where-Object { Test-Path -LiteralPath $_ }
           if ($targets.Count -gt 0) {
             biome lint @targets
           }
