@@ -176,7 +176,7 @@ def run_suite(shell_dir: Path) -> int:
             sess.step("About modal and Command Palette focus trap")
             page.click("#btn-menu-about")
             sess.wait_js(page, "() => !document.getElementById('about-modal').classList.contains('hidden')")
-            assert "0.3.0" in page.locator("#about-modal").inner_text()
+            assert "0.4.0" in page.locator("#about-modal").inner_text()
             page.keyboard.press("Escape")
             sess.wait_js(page, "() => document.getElementById('about-modal').classList.contains('hidden')")
 
