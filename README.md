@@ -4,31 +4,20 @@
 
 Inspect folder sizes, deeply nested directory trees, and disk usage distributions locally with zero Electron or Node.js runtime overhead.
 
+## Screenshots
+
+| Light Mode | Dark Mode |
+| --- | --- |
+| ![CaelDIR Light](docs/screenshots/light.png) | ![CaelDIR Dark](docs/screenshots/dark.png) |
+
 ## Highlights
 
 - **Single Portable Binary:** Pure Rust backend (`cael-core`, `cael-shell`, `cael-ui` via `tao`/`wry`) using WebView2 on Windows and WebKitGTK 4.1 on Linux, with zero Node.js or Electron overhead.
 - **100% Offline & Zero Telemetry:** No analytics, crash reporters, or automatic/startup network requests.
 - **Safe Tree Traversal:** Parallel confined scanner with strict `symlink_metadata` + Windows reparse-tag boundary enforcement so symlink loops (`a -> b -> a`), directory junctions, and root-escape links (`escape -> ../..`) are recorded as skipped links and never traversed.
 - **Interactive Visualization & Breakdown:** Normalized squarified treemap synchronized with a sortable directory table, breadcrumb navigation, extension breakdown sidebar, and filter bar (name, extension, minimum size).
-- **Calm, Accessible Desktop UI:** Light, Dark, and OS-synced themes across 12 built-in WCAG 2.1 AA palettes, keyboard-first navigation, Boost UI Contrast, and full Forced Colors support.
+- **Calm, Accessible Desktop UI:** Light, Dark, and OS-synced themes across 12 built-in WCAG 2.1 AA palettes with hardened dual-directory drop-in `themes/*.css` support (**Open Themes Folder**, **Export Current Theme…**, **Reload Themes**), offline bundled **Atkinson Hyperlegible Next** & **Atkinson Hyperlegible Mono** variable fonts (SIL OFL 1.1) plus drop-in `fonts/`, locale-aware alphabetical **Preferences** categories & Language/Theme/Font pickers (`Intl.Collator`), keyboard-first navigation, Boost UI Contrast, and full Forced Colors support.
 - **Built-In Localization & RTL Support:** Powered by `cael-kit` with 47 embedded locales (40 full base locales + 7 sparse regional deltas, excluding `ru` and `he`), RTL chrome mirroring (`ar`, `fa`), OS locale auto-detection, live language switching without restarting, and drop-in user translation catalogs.
-
-## Keyboard Shortcuts
-
-| Shortcut | Action |
-|---|---|
-| `Ctrl+O` | Choose Folder… |
-| `Ctrl+R` / `F5` | Rescan active folder |
-| `Ctrl+F` | Toggle and focus Filter bar |
-| `Backspace` / `Alt+Up` | Go to parent folder |
-| `Ctrl+K` | Command Palette (`>` commands, `@` themes, `#` extensions) |
-| `Ctrl+,` | Preferences |
-| `Ctrl+Shift+T` | Cycle theme mode (System / Light / Dark) |
-| `Ctrl+Shift+P` | Toggle Always on Top |
-| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom In / Zoom Out / Reset Zoom |
-| `F11` | Toggle Fullscreen |
-| `F6` / `Shift+F6` | Cycle focus across panes |
-| `Shift+F10` / `ContextMenu` | Open item context menu (Open, Copy Path, Reveal) |
 
 ## Security Model
 
@@ -44,7 +33,7 @@ Scanning arbitrary directories and downloaded archives treats filesystem metadat
 
 ### Windows
 
-Portable binary (`caeldir-windows-x64.exe` / `caeldir-windows-arm64.exe`) and Winget package (once published):
+Download `caeldir-windows-x64.exe` (or `caeldir-windows-arm64.exe`) from [GitHub Releases](https://github.com/cael-apps/caeldir/releases) and run directly, or install via Winget (once published):
 
 ```powershell
 winget install Cael.CaelDIR
@@ -56,7 +45,11 @@ caeldir.exe C:\path\to\folder
 
 ### Linux
 
-Packages (`.deb`, `.rpm`) and portable `.tar.gz` archives for `x64` and `arm64`:
+Download packages or portable archives for `x64` and `arm64` from [GitHub Releases](https://github.com/cael-apps/caeldir/releases):
+
+- **Debian / Ubuntu (`.deb`):** `sudo apt install ./caeldir-linux-x64.deb` (or `arm64`)
+- **Fedora / RHEL / openSUSE (`.rpm`):** `sudo dnf install ./caeldir-linux-x64.rpm` (or `arm64`)
+- **Portable archive (`.tar.gz`):** Ensure GTK 3, WebKitGTK 4.1, and Fontconfig are installed (`sudo apt install libgtk-3-0 libwebkit2gtk-4.1-0 fontconfig`), extract `caeldir-linux-x64.tar.gz` (or `caeldir-linux-arm64.tar.gz`), and run:
 
 ```bash
 caeldir /path/to/folder
@@ -79,7 +72,7 @@ CaelDIR embeds **47 built-in locales** (**40 full base locales + 7 sparse region
 - **Africa:** `sw`, `af`, `am`, `ha`, `yo`
 - **Asia:** `ja`, `ko`, `zh-CN`, `zh-TW`, `hi`, `id`, `vi`, `th`
 
-Open **Preferences → Language** (`Ctrl+,`) to switch languages live without restarting (or leave **System Default** active to follow your OS locale), inspect any catalog load warnings, reload drop-in files, open your locales folder, or export a JSON template (`caeldir-en-US.json` or the active locale) as a starting point for a custom translation.
+Open **Preferences → Language** (`Ctrl+,`; **Preferences** sidebar categories and Language/Color Theme/Font pickers are sorted alphabetically for the active locale via `Intl.Collator`) to switch languages live without restarting (or leave **System Default** active to follow your OS locale), inspect any catalog load warnings, reload drop-in files, open your locales folder, or export a JSON template (`caeldir-en-US.json` or the active locale) as a starting point for a custom translation.
 
 Place custom `<tag>.json` catalogs (named by canonical BCP 47 tag, e.g. `fr.json`) in either drop-in folder:
 
@@ -95,6 +88,23 @@ All non-English built-in catalogs were initially AI-translated — native-speake
 - Drop-in custom fonts (`.woff2`, `.ttf`, `.otf`): `%APPDATA%\Cael\CaelDIR\fonts\` and shared `%APPDATA%\Cael\fonts\` (Windows) / `~/.config/cael/caeldir/fonts/` and shared `~/.config/cael/fonts/` (Linux)
 - Drop-in locale catalogs: `%APPDATA%\Cael\CaelDIR\locales\*.json` and shared `%APPDATA%\Cael\locales\*.json` (Windows) / `~/.config/cael/caeldir/locales/*.json` and shared `~/.config/cael/locales/*.json` (Linux)
 - WebView profile cache: `%LOCALAPPDATA%\Cael\CaelDIR\WebView2` (Windows) / `~/.local/share/cael/caeldir/WebKit` (Linux)
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+|---|---|
+| `Ctrl+O` | Choose Folder… |
+| `Ctrl+R` / `F5` | Rescan active folder |
+| `Ctrl+F` | Toggle and focus Filter bar |
+| `Backspace` / `Alt+Up` | Go to parent folder |
+| `Ctrl+K` | Command Palette (`>` commands, `@` themes, `#` extensions) |
+| `Ctrl+,` | Preferences |
+| `Ctrl+Shift+T` | Cycle theme mode (System / Light / Dark) |
+| `Ctrl+Shift+P` | Toggle Always on Top |
+| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom In / Zoom Out / Reset Zoom |
+| `F11` | Toggle Fullscreen |
+| `F6` / `Shift+F6` | Cycle focus across panes |
+| `Shift+F10` / `ContextMenu` | Open item context menu (Open, Copy Path, Reveal) |
 
 ## Building from Source
 
