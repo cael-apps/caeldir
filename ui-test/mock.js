@@ -196,7 +196,7 @@
             type: "update_result",
             result: {
               status: "up_to_date",
-              message: "You are up to date (v0.2.2).",
+              message: "You are up to date (v0.3.0).",
               retry_after_secs: 30,
             },
           });

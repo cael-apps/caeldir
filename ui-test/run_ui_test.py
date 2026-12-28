@@ -113,21 +113,21 @@ def run_suite(shell_dir: Path) -> int:
             page.click("#btn-zoom-in")
             sess.wait_js(page, "() => document.documentElement.style.getPropertyValue('--zoom-scale') === '1.1'")
 
-            sess.step("Preferences: alphabetical sort, globe icon, 47 locales, RTL/LTR, plurals, themes, fonts")
+            sess.step("Preferences: alphabetical sort, globe icon, 66 locales, RTL/LTR, plurals, themes, fonts")
             page.locator("#btn-menu-commands").focus()
             page.keyboard.press("Control+,")
             sess.wait_js(page, "() => !document.getElementById('prefs-modal').classList.contains('hidden')")
             conf.assert_prefs_categories_sorted(page)
             page.click('[data-prefs-tab="language"]')
             sess.wait_js(page, "() => Boolean(document.getElementById('pref-language-select'))")
-            conf.assert_47_locale_selector(page)
+            conf.assert_66_locale_selector(page)
             page.locator("#pref-language-select").focus()
             page.select_option("#pref-language-select", "ar")
             sess.wait_js(page, "() => document.documentElement.lang === 'ar' && document.documentElement.dir === 'rtl'")
             assert page.evaluate("() => document.activeElement && document.activeElement.id === 'pref-language-select'")
             conf.assert_rtl_chrome_and_ltr_isolates(page, ltr_selectors=["#treemap"], expected_lang="ar")
             conf.assert_prefs_categories_sorted(page)
-            conf.assert_47_locale_selector(page)
+            conf.assert_66_locale_selector(page)
             page.click('[data-prefs-tab="appearance"]')
             conf.assert_12_themes_and_localized_names(page, "#pref-color-theme", expect_localized_default_diff=True)
             page.evaluate("""() => {
@@ -140,6 +140,9 @@ def run_suite(shell_dir: Path) -> int:
             page.select_option("#pref-language-select", "fa")
             sess.wait_js(page, "() => document.documentElement.lang === 'fa' && document.documentElement.dir === 'rtl'")
             conf.assert_rtl_chrome_and_ltr_isolates(page, ltr_selectors=["#treemap"], expected_lang="fa")
+            page.select_option("#pref-language-select", "ur")
+            sess.wait_js(page, "() => document.documentElement.lang === 'ur' && document.documentElement.dir === 'rtl'")
+            conf.assert_rtl_chrome_and_ltr_isolates(page, ltr_selectors=["#treemap"], expected_lang="ur")
 
             def switch_locale(code: str) -> None:
                 page.select_option("#pref-language-select", code)
@@ -148,7 +151,7 @@ def run_suite(shell_dir: Path) -> int:
             conf.assert_cldr_plurals(page, "caeldir.count.files", switch_locale)
             switch_locale("de-CH")
             conf.assert_prefs_categories_sorted(page)
-            conf.assert_47_locale_selector(page)
+            conf.assert_66_locale_selector(page)
             conf.assert_de_ch_zero_eszett(page, all_locales["de-CH"]["strings"])
             switch_locale("en-GB")
             assert page.evaluate("() => window.CaelI18n.t('caeldir.prefs.color_theme')") == "Colour Theme"
@@ -173,7 +176,7 @@ def run_suite(shell_dir: Path) -> int:
             sess.step("About modal and Command Palette focus trap")
             page.click("#btn-menu-about")
             sess.wait_js(page, "() => !document.getElementById('about-modal').classList.contains('hidden')")
-            assert "0.2.2" in page.locator("#about-modal").inner_text()
+            assert "0.3.0" in page.locator("#about-modal").inner_text()
             page.keyboard.press("Escape")
             sess.wait_js(page, "() => document.getElementById('about-modal').classList.contains('hidden')")
 

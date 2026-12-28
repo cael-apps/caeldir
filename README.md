@@ -17,7 +17,7 @@ Inspect folder sizes, deeply nested directory trees, and disk usage distribution
 - **Safe Tree Traversal:** Parallel confined scanner with strict `symlink_metadata` + Windows reparse-tag boundary enforcement so symlink loops (`a -> b -> a`), directory junctions, and root-escape links (`escape -> ../..`) are recorded as skipped links and never traversed.
 - **Interactive Visualization & Breakdown:** Normalized squarified treemap synchronized with a sortable directory table, breadcrumb navigation, extension breakdown sidebar, and filter bar (name, extension, minimum size).
 - **Calm, Accessible Desktop UI:** Light, Dark, and OS-synced themes across 12 built-in WCAG 2.1 AA palettes with hardened dual-directory drop-in `themes/*.css` support (**Open Themes Folder**, **Export Current Theme…**, **Reload Themes**), offline bundled **Atkinson Hyperlegible Next** & **Atkinson Hyperlegible Mono** variable fonts (SIL OFL 1.1) plus drop-in `fonts/`, locale-aware alphabetical **Preferences** categories & Language/Theme/Font pickers (`Intl.Collator`), keyboard-first navigation, Boost UI Contrast, and full Forced Colors support.
-- **Built-In Localization & RTL Support:** Powered by `cael-kit` with 47 embedded locales (40 full base locales + 7 sparse regional deltas, excluding `ru` and `he`), RTL chrome mirroring (`ar`, `fa`), OS locale auto-detection, live language switching without restarting, and drop-in user translation catalogs.
+- **Built-In Localization & RTL Support:** Powered by `cael-kit` with 66 embedded locales (59 full base locales + 7 sparse regional deltas, excluding `ru` and `he`), RTL chrome mirroring (`ar`, `fa`, `ur`), OS locale auto-detection, live language switching without restarting, and drop-in user translation catalogs.
 
 ## Security Model
 
@@ -64,13 +64,13 @@ caeldir /path/to/folder
 
 ### Localization & Custom Translations
 
-CaelDIR embeds **47 built-in locales** (**40 full base locales + 7 sparse regional deltas**, explicitly excluding `ru` and `he`):
+CaelDIR embeds **66 built-in locales** (**59 full base locales + 7 sparse regional deltas**, explicitly excluding `ru` and `he`):
 
 - **Americas & English:** `en-US` (base), `en-GB` (delta), `en-CA` (delta → `en-US`), `en-AU` (delta → `en-GB`), `es-ES`, `es-419` (delta), `fr-FR`, `fr-CA` (delta), `de-DE`, `de-CH` (delta), `pt-BR`, `pt-PT` (delta), `ht`
-- **Europe:** `uk`, `pl`, `nl`, `it`, `fi`, `sv`, `nb`, `da`, `cs`, `tr`, `el`, `hu`, `ro`, `ca`, `sk`, `bg`, `hr`, `lt`, `et`
-- **Middle East (RTL):** `ar`, `fa`
+- **Europe:** `uk`, `pl`, `nl`, `it`, `fi`, `sv`, `nb`, `da`, `cs`, `tr`, `el`, `hu`, `ro`, `ca`, `sk`, `bg`, `hr`, `sr`, `sl`, `lt`, `lv`, `et`, `sq`, `is`, `eu`, `gl`
+- **Middle East & Caucasus (RTL noted):** `ar` (RTL), `fa` (RTL), `ka`, `az`
 - **Africa:** `sw`, `af`, `am`, `ha`, `yo`
-- **Asia:** `ja`, `ko`, `zh-CN`, `zh-TW`, `hi`, `id`, `vi`, `th`
+- **Asia (RTL noted):** `ja`, `ko`, `zh-CN`, `zh-TW`, `hi`, `bn`, `ur` (RTL), `ta`, `te`, `mr`, `gu`, `pa`, `kk`, `id`, `ms`, `fil`, `vi`, `th`
 
 Open **Preferences → Language** (`Ctrl+,`; **Preferences** sidebar categories and Language/Color Theme/Font pickers are sorted alphabetically for the active locale via `Intl.Collator`) to switch languages live without restarting (or leave **System Default** active to follow your OS locale), inspect any catalog load warnings, reload drop-in files, open your locales folder, or export a JSON template (`caeldir-en-US.json` or the active locale) as a starting point for a custom translation.
 
