@@ -1745,7 +1745,7 @@
   function openAbout() {
     UI.openAboutModal({
       name: boot.app_name || "CaelDIR",
-      version: boot.version || "0.2.1",
+      version: boot.version || "0.2.2",
       description: tr(
         "caeldir.app.description",
         boot.description ||
