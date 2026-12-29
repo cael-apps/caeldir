@@ -756,3 +756,76 @@ fn test_scan_started_event_serialization() {
         val["root_display"].as_str().unwrap()
     ));
 }
+
+#[test]
+fn test_html_shell_accent_overrides_and_hostile_injection_guard() {
+    let (localizer, i18n_payload) = caeldir::i18n::load_runtime_i18n("en-US");
+    let empty_user_fonts = cael_core::fonts::UserFontsPayload::default();
+
+    let default_cfg = AppConfig::default();
+    let default_html = build_index_html(
+        &default_cfg,
+        false,
+        None,
+        false,
+        &localizer,
+        i18n_payload.clone(),
+        &empty_user_fonts,
+    );
+    assert!(!default_html.contains("/* accent overrides */"));
+
+    let custom_cfg = AppConfig {
+        accent_light: "emerald".to_string(),
+        accent_dark: "#f5b83d".to_string(),
+        ..Default::default()
+    };
+    let custom_html = build_index_html(
+        &custom_cfg,
+        true,
+        None,
+        false,
+        &localizer,
+        i18n_payload.clone(),
+        &empty_user_fonts,
+    );
+    let override_pos = custom_html
+        .find("/* accent overrides */")
+        .expect("accent override marker");
+    assert!(custom_html.contains("--accent: #0d7a52;"));
+    assert!(custom_html.contains("--accent-fg: #ffffff;"));
+    assert!(custom_html.contains("--bg-active: rgba(13, 122, 82, 0.14);"));
+    assert!(custom_html.contains("--accent: #f5b83d;"));
+    assert!(custom_html.contains("--accent-fg: #000000;"));
+    assert!(custom_html.contains("--bg-active: rgba(245, 184, 61, 0.24);"));
+    if let Some(custom_css_pos) = custom_html.find("/* custom.css */") {
+        assert!(
+            override_pos < custom_css_pos,
+            "accent overrides must precede custom.css"
+        );
+    }
+
+    let hostile_cfg = AppConfig {
+        accent_light: "</style><script>alert(1)</script>".to_string(),
+        accent_dark: "#ff0000; background:url(x)".to_string(),
+        ..Default::default()
+    };
+    let hostile_html = build_index_html(
+        &hostile_cfg,
+        false,
+        None,
+        false,
+        &localizer,
+        i18n_payload,
+        &empty_user_fonts,
+    );
+    assert!(!hostile_html.contains("/* accent overrides */"));
+    assert!(!hostile_html.contains("</style><script>alert(1)</script>"));
+    let style_start = hostile_html
+        .find("<style id=\"cael-theme-style\">")
+        .expect("theme style start");
+    let style_rest = &hostile_html[style_start..];
+    let style_end = style_rest.find("</style>").expect("theme style end");
+    let style_block = &style_rest[..style_end];
+    assert!(!style_block.contains("background:url(x)"));
+    assert!(!style_block.contains("alert(1)"));
+}

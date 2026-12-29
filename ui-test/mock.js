@@ -10,6 +10,8 @@
     config: {
       theme_mode: "system",
       color_theme: "default",
+      accent_light: "default",
+      accent_dark: "default",
       ui_font: "default",
       mono_font: "default",
       boost_contrast: false,

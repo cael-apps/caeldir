@@ -2,10 +2,7 @@ use crate::config::AppConfig;
 use crate::{APP_VERSION, META};
 use cael_core::fonts::UserFontsPayload;
 use cael_core::i18n::{strip_unsafe_bidi_controls, I18nBootPayload, Localizer};
-use cael_core::themes::{
-    load_custom_css, load_themes, neutralize_style_close, resolve_theme_css, ThemeInfo,
-    ThemeWarning,
-};
+use cael_core::themes::{load_themes, render_theme_style_payload, ThemeInfo, ThemeWarning};
 use cael_core::util::{escape_html_text, strip_bidi_controls};
 use cael_shell::appearance::{effective_theme_str, ThemeMode};
 use cael_shell::csp::{build_csp, generate_nonce, safe_json_for_script_tag, CspOptions};
@@ -44,16 +41,6 @@ struct RecentDisplayItem {
     display: String,
 }
 
-pub fn render_theme_style_payload(color_theme: &str) -> String {
-    let theme_css = neutralize_style_close(&resolve_theme_css(&META, color_theme));
-    let custom_css = neutralize_style_close(&load_custom_css(&META));
-    if custom_css.trim().is_empty() {
-        theme_css
-    } else {
-        format!("{theme_css}\n/* custom.css */\n{custom_css}")
-    }
-}
-
 pub fn build_index_html(
     cfg: &AppConfig,
     system_dark: bool,
@@ -88,7 +75,8 @@ pub fn build_index_html(
         cfg.boost_contrast,
         cfg.backdrop_blur,
     );
-    let style_css = render_theme_style_payload(&cfg.color_theme);
+    let style_css =
+        render_theme_style_payload(&META, &cfg.color_theme, &cfg.accent_light, &cfg.accent_dark);
     let skip_label = strip_unsafe_bidi_controls(localizer.t("caeldir.a11y.skip_to_contents"));
     let skip_link = render_skip_link_html("#dir-table-wrap", &skip_label);
     let sr_announcer = render_sr_announcer_html();

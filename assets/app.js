@@ -7,7 +7,10 @@
 
   function tr(key, fallback, vars) {
     if (I18n && typeof I18n.t === "function") {
-      return I18n.t(key, vars);
+      const translated = I18n.t(key, vars);
+      if (translated !== key || fallback === undefined) {
+        return translated;
+      }
     }
     if (typeof fallback === "string" && vars && typeof vars === "object") {
       return fallback.replace(/\{([A-Za-z0-9_]+)\}/g, (match, name) =>
@@ -25,6 +28,8 @@
     config: {
       theme_mode: "system",
       color_theme: "default",
+      accent_light: "default",
+      accent_dark: "default",
       ui_font: "default",
       mono_font: "default",
       boost_contrast: false,
@@ -81,6 +86,7 @@
     themeWarnings: Array.isArray(boot.theme_warnings) ? boot.theme_warnings : [],
     activeFontPrefsApi: null,
     activeThemeActionsApi: null,
+    activeAccentPrefsApi: null,
   };
 
   function postIpc(action, payload = {}) {
@@ -134,7 +140,9 @@
   function formatScanStatsLine(stats) {
     if (!stats) return "";
     return tr("caeldir.scan.stats_line", "{files} · {folders} · {size}", {
-      files: tr("caeldir.count.files", "{count} files", { count: Number(stats.scanned_files) || 0 }),
+      files: tr("caeldir.count.files", "{count} files", {
+        count: Number(stats.scanned_files) || 0,
+      }),
       folders: tr("caeldir.count.folders", "{count} folders", {
         count: Number(stats.scanned_dirs) || 0,
       }),
@@ -228,7 +236,13 @@
         document.head.appendChild(styleEl);
       }
       styleEl.textContent = msg.css;
+      UI.clearAccentPreviewCss();
     }
+    state.activeAccentPrefsApi?.sync({
+      accentLight: state.config.accent_light,
+      accentDark: state.config.accent_dark,
+      effectiveTheme: state.effectiveTheme,
+    });
     renderToolbar();
   }
 
@@ -810,8 +824,7 @@
       });
       bar.appendChild(btn);
     });
-    const isRtl =
-      (I18n && typeof I18n.getDir === "function" ? I18n.getDir() : "ltr") === "rtl";
+    const isRtl = (I18n && typeof I18n.getDir === "function" ? I18n.getDir() : "ltr") === "rtl";
     if (isRtl) {
       const lastCrumb = bar.querySelector(".crumb-btn:last-of-type");
       if (lastCrumb && typeof lastCrumb.scrollIntoView === "function") {
@@ -872,11 +885,7 @@
 
       const label = extDisplayLabel(stat);
       const top = el("div", "ext-row-top");
-      const nameEl = el(
-        "bdi",
-        stat.ext === "" ? "ext-name" : "ext-name cael-ltr-isolate",
-        label,
-      );
+      const nameEl = el("bdi", stat.ext === "" ? "ext-name" : "ext-name cael-ltr-isolate", label);
       nameEl.dir = stat.ext === "" ? "auto" : "ltr";
       top.appendChild(nameEl);
       const extBytesEl = el("bdi", "ext-bytes cael-ltr-isolate", formatBytes(stat.total_bytes));
@@ -913,9 +922,11 @@
 
   function syncHoverHighlight(nodeId) {
     state.hoveredNodeId = nodeId;
-    document.querySelectorAll(".tm-tile.is-hovered, .dir-table tbody tr.is-hovered").forEach((n) => {
-      n.classList.remove("is-hovered");
-    });
+    document
+      .querySelectorAll(".tm-tile.is-hovered, .dir-table tbody tr.is-hovered")
+      .forEach((n) => {
+        n.classList.remove("is-hovered");
+      });
     if (nodeId === null) return;
     document.querySelectorAll(`[data-node-id="${nodeId}"]`).forEach((n) => {
       n.classList.add("is-hovered");
@@ -1059,16 +1070,12 @@
     }
 
     if (caption) {
-      caption.textContent = tr(
-        "caeldir.table.caption",
-        "Directory contents for {path} ({items})",
-        {
-          path: listing.dir_path_display,
-          items: tr("caeldir.count.items", "{count} items", {
-            count: Number(listing.filtered_children) || 0,
-          }),
-        },
-      );
+      caption.textContent = tr("caeldir.table.caption", "Directory contents for {path} ({items})", {
+        path: listing.dir_path_display,
+        items: tr("caeldir.count.items", "{count} items", {
+          count: Number(listing.filtered_children) || 0,
+        }),
+      });
     }
 
     const frag = document.createDocumentFragment();
@@ -1175,11 +1182,7 @@
       const tdFiles = el(
         "td",
         "td-num",
-        row.kind === "dir"
-          ? formatInt(row.file_count)
-          : row.kind === "file"
-            ? formatInt(1)
-            : "—",
+        row.kind === "dir" ? formatInt(row.file_count) : row.kind === "file" ? formatInt(1) : "—",
       );
       rowEl.appendChild(tdFiles);
 
@@ -1519,6 +1522,18 @@
           themeRow.appendChild(sel);
           panel.appendChild(themeRow);
 
+          state.activeAccentPrefsApi = UI.buildAccentPrefsSection({
+            accentLight: state.config.accent_light,
+            accentDark: state.config.accent_dark,
+            effectiveTheme: state.effectiveTheme,
+            onChange: (mode, value) => {
+              const key = mode === "dark" ? "accent_dark" : "accent_light";
+              state.config[key] = value;
+              postIpc("set_pref", { key, value });
+            },
+          });
+          panel.appendChild(state.activeAccentPrefsApi.element);
+
           const makeCheck = (key, label, desc) => {
             const row = el("div", "prefs-row");
             const lbl = el("label", "pop-check");
@@ -1628,7 +1643,11 @@
         render: (panel) => {
           panel.textContent = "";
           panel.appendChild(
-            el("h3", "prefs-section-title", tr("caeldir.prefs.scanning_layout", "Scanning & Layout")),
+            el(
+              "h3",
+              "prefs-section-title",
+              tr("caeldir.prefs.scanning_layout", "Scanning & Layout"),
+            ),
           );
           const hiddenRow = el("div", "prefs-row");
           const hiddenLbl = el("label", "pop-check");
@@ -1649,7 +1668,11 @@
 
           const tileRow = el("div", "prefs-row");
           tileRow.appendChild(
-            el("label", "prefs-row-label", tr("caeldir.prefs.max_treemap_tiles", "Max Treemap Tiles")),
+            el(
+              "label",
+              "prefs-row-label",
+              tr("caeldir.prefs.max_treemap_tiles", "Max Treemap Tiles"),
+            ),
           );
           const tileSel = el("select", "pop-select");
           [12, 16, 24, 36, 48, 64].forEach((n) => {
@@ -1693,7 +1716,11 @@
           });
           ramLbl.appendChild(ramCb);
           ramLbl.appendChild(
-            el("span", "", tr("caeldir.prefs.show_ram_metrics", "Show memory metrics in status bar")),
+            el(
+              "span",
+              "",
+              tr("caeldir.prefs.show_ram_metrics", "Show memory metrics in status bar"),
+            ),
           );
           ramRow.appendChild(ramLbl);
           ramRow.appendChild(
@@ -1738,6 +1765,7 @@
       onClose: () => {
         state.activeFontPrefsApi = null;
         state.activeThemeActionsApi = null;
+        state.activeAccentPrefsApi = null;
       },
     });
   }
@@ -1745,7 +1773,7 @@
   function openAbout() {
     UI.openAboutModal({
       name: boot.app_name || "CaelDIR",
-      version: boot.version || "0.4.0",
+      version: boot.version || "0.5.0",
       description: tr(
         "caeldir.app.description",
         boot.description ||
@@ -2069,6 +2097,11 @@
             uiFont: state.config.ui_font,
             monoFont: state.config.mono_font,
           });
+          state.activeAccentPrefsApi?.sync({
+            accentLight: state.config.accent_light,
+            accentDark: state.config.accent_dark,
+            effectiveTheme: state.effectiveTheme,
+          });
           applyZoomScale();
           syncRamTimer();
           renderToolbar();
@@ -2196,7 +2229,9 @@
       requestDirQuery(false);
       renderExtensions();
     });
-    document.getElementById("btn-show-more")?.addEventListener("click", () => requestDirQuery(true));
+    document
+      .getElementById("btn-show-more")
+      ?.addEventListener("click", () => requestDirQuery(true));
 
     const filterInput = document.getElementById("filter-text");
     filterInput?.addEventListener("input", () => {

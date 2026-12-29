@@ -6,8 +6,8 @@ use cael_core::i18n::{sanitize_config_language, write_exported_locale_atomic, Lo
 use cael_core::metrics::sample_memory_metrics;
 use cael_core::single_instance;
 use cael_core::themes::{
-    build_export_theme_css, invalidate_themes_cache, load_themes, sanitize_theme_id,
-    write_exported_theme_atomic,
+    build_export_theme_css, invalidate_themes_cache, load_themes, render_theme_style_payload,
+    sanitize_accent_pref, sanitize_theme_id, write_exported_theme_atomic,
 };
 use cael_core::updater::check_for_updates;
 use cael_core::util::{
@@ -31,7 +31,7 @@ use cael_shell::window::{
 use caeldir::config::{
     AppConfig, MAX_TREEMAP_TILES, MAX_ZOOM_PERCENT, MIN_TREEMAP_TILES, MIN_ZOOM_PERCENT,
 };
-use caeldir::html::{build_index_html, render_theme_style_payload};
+use caeldir::html::build_index_html;
 use caeldir::i18n::{build_export_locale_json, load_runtime_i18n};
 use caeldir::ipc::{
     build_push_script, parse_ipc_request, AppEvent, IpcRequest, RecentItemMsg, ServerMessage,
@@ -610,7 +610,12 @@ fn main() {
                                 cfg.match_titlebar_color,
                                 cfg.mica_backdrop,
                             );
-                            let css = render_theme_style_payload(&cfg.color_theme);
+                            let css = render_theme_style_payload(
+                                &META,
+                                &cfg.color_theme,
+                                &cfg.accent_light,
+                                &cfg.accent_dark,
+                            );
                             push_msg(
                                 wv,
                                 &ServerMessage::ThemeApplied {
@@ -915,6 +920,18 @@ fn main() {
                                         reapply_theme = true;
                                     }
                                 }
+                                "accent_light" => {
+                                    if let Some(s) = value.as_str() {
+                                        cfg.accent_light = sanitize_accent_pref(s);
+                                        reapply_theme = true;
+                                    }
+                                }
+                                "accent_dark" => {
+                                    if let Some(s) = value.as_str() {
+                                        cfg.accent_dark = sanitize_accent_pref(s);
+                                        reapply_theme = true;
+                                    }
+                                }
                                 "ui_font" => {
                                     if let Some(s) = value.as_str() {
                                         cfg.ui_font = sanitize_font_pref(s);
@@ -988,6 +1005,8 @@ fn main() {
                             cfg_writer.schedule(move |c| {
                                 c.theme_mode = snapshot.theme_mode;
                                 c.color_theme = snapshot.color_theme;
+                                c.accent_light = snapshot.accent_light;
+                                c.accent_dark = snapshot.accent_dark;
                                 c.ui_font = snapshot.ui_font;
                                 c.mono_font = snapshot.mono_font;
                                 c.boost_contrast = snapshot.boost_contrast;
@@ -1012,7 +1031,12 @@ fn main() {
                                     cfg.match_titlebar_color,
                                     cfg.mica_backdrop,
                                 );
-                                let css = render_theme_style_payload(&cfg.color_theme);
+                                let css = render_theme_style_payload(
+                                    &META,
+                                    &cfg.color_theme,
+                                    &cfg.accent_light,
+                                    &cfg.accent_dark,
+                                );
                                 push_msg(
                                     wv,
                                     &ServerMessage::ThemeApplied {
@@ -1060,7 +1084,12 @@ fn main() {
                         IpcRequest::ReloadThemes => {
                             invalidate_themes_cache();
                             let catalog = load_themes(&META);
-                            let css = render_theme_style_payload(&cfg.color_theme);
+                            let css = render_theme_style_payload(
+                                &META,
+                                &cfg.color_theme,
+                                &cfg.accent_light,
+                                &cfg.accent_dark,
+                            );
                             push_msg(
                                 wv,
                                 &ServerMessage::ThemesReloaded {
