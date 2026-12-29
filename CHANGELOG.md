@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Standardized Toolbar Slots (`cael-kit v0.10.0`):** Updated `cael-core`, `cael-shell`, and `cael-ui` to `cael-kit v0.10.0` and migrated the toolbar to structured `standardActions` (`reload`, `sidebar`, `find`) and `secondaryActions` slots, moving the **Up** (`↑`) button after **Filter** and a `.tb-sep` divider.
+- **Stable Theme Toggle Button (`cael-kit v0.10.0`):** Adopted the centered fixed-width (`84px`) `#btn-theme` button so cycling Light/Dark/System themes no longer shifts adjacent zoom controls.
+- **UI Conformance Suite:** Updated `scripts/ci/cael_ui_conformance.py` and `ui-test/run_ui_test.py` with `assert_standard_toolbar` checks. Bumped app version to `0.6.0`.
+
+### Added
+- **Automated `cael-kit` Sync Workflow:** Added `.github/workflows/sync-cael-kit.yml` to receive `cael-kit-release` dispatches (and manual `workflow_dispatch`) via the shared `cael-apps/.github` reusable workflow.
+
 ## [0.5.0] - 2026-12-28
 
 ### Added

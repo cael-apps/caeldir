@@ -679,7 +679,38 @@
       onOpenMenu: openMenu,
       onCommands: () => openPalette(),
       onAbout: () => openAbout(),
-      quickActions: [
+      standardActions: {
+        reload: {
+          id: "btn-rescan",
+          icon: "reload",
+          title: tr("caeldir.toolbar.rescan_title", "Rescan (Ctrl+R / F5)"),
+          ariaLabel: tr("caeldir.toolbar.rescan_aria", "Rescan folder"),
+          disabled: !canRescan,
+          onClick: (e) => {
+            UI.spinIconButton(e.currentTarget);
+            postIpc("rescan");
+          },
+        },
+        sidebar: {
+          id: "btn-extensions",
+          icon: "toc",
+          title: tr("caeldir.toolbar.toggle_extensions", "Toggle Extensions Panel"),
+          ariaLabel: tr("caeldir.toolbar.toggle_extensions", "Toggle Extensions Panel"),
+          ariaPressed: state.showExtensions,
+          active: state.showExtensions && state.extensions.length > 0,
+          onClick: () => toggleExtensions(),
+        },
+        find: {
+          id: "btn-filter",
+          icon: "search",
+          title: tr("caeldir.toolbar.filter_items_title", "Filter Items (Ctrl+F)"),
+          ariaLabel: tr("caeldir.toolbar.filter_items_aria", "Filter items"),
+          ariaExpanded: state.filterBarOpen,
+          active: state.filterBarOpen,
+          onClick: () => toggleFilterBar(),
+        },
+      },
+      secondaryActions: [
         {
           id: "btn-up",
           icon: "up",
@@ -691,35 +722,6 @@
               navigateToDir(state.listing.parent_id);
             }
           },
-        },
-        {
-          id: "btn-rescan",
-          icon: "reload",
-          title: tr("caeldir.toolbar.rescan_title", "Rescan (Ctrl+R / F5)"),
-          ariaLabel: tr("caeldir.toolbar.rescan_aria", "Rescan folder"),
-          disabled: !canRescan,
-          onClick: (e) => {
-            UI.spinIconButton(e.currentTarget);
-            postIpc("rescan");
-          },
-        },
-        {
-          id: "btn-extensions",
-          icon: "toc",
-          title: tr("caeldir.toolbar.toggle_extensions", "Toggle Extensions Panel"),
-          ariaLabel: tr("caeldir.toolbar.toggle_extensions", "Toggle Extensions Panel"),
-          ariaPressed: state.showExtensions,
-          active: state.showExtensions && state.extensions.length > 0,
-          onClick: () => toggleExtensions(),
-        },
-        {
-          id: "btn-filter",
-          icon: "search",
-          title: tr("caeldir.toolbar.filter_items_title", "Filter Items (Ctrl+F)"),
-          ariaLabel: tr("caeldir.toolbar.filter_items_aria", "Filter items"),
-          ariaExpanded: state.filterBarOpen,
-          active: state.filterBarOpen,
-          onClick: () => toggleFilterBar(),
         },
       ],
       rightControls,
@@ -1773,7 +1775,7 @@
   function openAbout() {
     UI.openAboutModal({
       name: boot.app_name || "CaelDIR",
-      version: boot.version || "0.5.0",
+      version: boot.version || "0.6.0",
       description: tr(
         "caeldir.app.description",
         boot.description ||
