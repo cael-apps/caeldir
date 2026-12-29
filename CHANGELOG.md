@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-29
+
 ### Changed
 - **Standardized Toolbar Slots (`cael-kit v0.10.0`):** Updated `cael-core`, `cael-shell`, and `cael-ui` to `cael-kit v0.10.0` and migrated the toolbar to structured `standardActions` (`reload`, `sidebar`, `find`) and `secondaryActions` slots, moving the **Up** (`↑`) button after **Filter** and a `.tb-sep` divider.
 - **Stable Theme Toggle Button (`cael-kit v0.10.0`):** Adopted the centered fixed-width (`84px`) `#btn-theme` button so cycling Light/Dark/System themes no longer shifts adjacent zoom controls.
